@@ -53,7 +53,22 @@
             ".jpeg",
             ".png",
             ".webp",
-            ".pdf"
+            ".pdf",
+            "audio/ogg",
+            "audio/opus",
+            "application/ogg",
+            "audio/webm",
+            "audio/mp4",
+            "audio/mpeg",
+            "audio/wav",
+            "audio/aac",
+            ".opus",
+            ".ogg",
+            ".mp3",
+            ".m4a",
+            ".wav",
+            ".webm",
+            ".aac"
           ]
         }
       ]
