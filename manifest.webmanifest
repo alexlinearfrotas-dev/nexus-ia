@@ -1,11 +1,11 @@
 {
-  "name": "NEXUS IA — Teste",
+  "name": "NEXUS IA — Assistente",
   "short_name": "NEXUS IA",
-  "start_url": "./",
+  "start_url": "./conta.html",
   "scope": "./",
   "display": "standalone",
-  "background_color": "#0b1020",
-  "theme_color": "#0b1020",
+  "background_color": "#101113",
+  "theme_color": "#101113",
   "icons": [
     {
       "src": "icons/nexus-192.png",
@@ -31,5 +31,6 @@
       "type": "image/svg+xml",
       "purpose": "any"
     }
-  ]
+  ],
+  "id": "./"
 }
