@@ -120,4 +120,8 @@ run('backupDelete',async()=>{cloudBackup();if(!confirm('Excluir definitivamente 
 run('imageGo',async()=>{connected();if(!serverInfo.imageEnabled)throw Error('Modelo de imagem não habilitado.');let prompt=e('imagePrompt').value.trim();if(!prompt)throw Error('Descreva a imagem.');if(!confirm('Gerar uma imagem usando créditos da IA?'))return 'Cancelado.';let r=await aiRequest('image',{prompt,consent:true});if(!/^data:image\/(png|jpeg|webp);base64,/.test(r.data))throw Error('Resposta inválida.');e('imageOut').src=r.data;e('imageOut').hidden=false;e('imageSave').href=r.data;e('imageSave').hidden=false;return 'Imagem gerada.'});
 e('agentPlan').onclick=()=>{let goal=e('agentGoal').value.trim();if(!goal){status('Informe o objetivo.');return;}e('mode').value='agente';e('prompt').value='Crie um plano de execução, com entregáveis, riscos e tarefas verificáveis para este objetivo: '+goal;e('studioDialog').close();e('prompt').focus();showSuper()};
 run('agentAdd',async()=>{if(!space)throw Error('Selecione um espaço.');let steps=e('agentSteps').value.split(/\r?\n/).map(x=>x.trim()).filter(Boolean);if(!steps.length||steps.length>20||steps.some(x=>x.length>200))throw Error('Informe 1 a 20 tarefas, até 200 caracteres por linha.');if(!confirm('Adicionar '+steps.length+' tarefas ao espaço '+space.name+'?'))return 'Cancelado.';for(const title of steps)await toolApi('tasks',{action:'add',title});e('agentSteps').value='';return steps.length+' tarefas adicionadas.'});})();
+</script><script>
+if('serviceWorker' in navigator && window.isSecureContext){
+ window.addEventListener('load',()=>{navigator.serviceWorker.register('./service-worker.js',{scope:'./'}).catch(()=>console.warn('NEXUS: cache offline indisponível'));});
+}
 </script></body></html>
