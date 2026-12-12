@@ -1,0 +1,53 @@
+const {chromium,devices}=require('playwright'), assert=require('node:assert/strict'),fs=require('node:fs'),http=require('node:http');
+const local=http.createServer((q,r)=>{const n=q.url.split('?')[0];if(!/^\/[a-zA-Z0-9.\-_]+$/.test(n)){r.writeHead(404);return r.end();}try{const data=fs.readFileSync('.'+n);r.writeHead(200,{'Content-Type':n.endsWith('.html')?'text/html; charset=utf-8':n.endsWith('.svg')?'image/svg+xml':'application/octet-stream'});r.end(data)}catch{r.writeHead(404);r.end()}});
+(async()=>{
+ await new Promise(r=>local.listen(0,'127.0.0.1',r));
+ const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||'/tmp/preview-chromium',args:['--no-sandbox']});
+ try{
+  const ctx=await browser.newContext({...devices['Pixel 7'],viewport:{width:360,height:690},deviceScaleFactor:1,serviceWorkers:'block'});
+  const p=await ctx.newPage(),errors=[],dataCalls=[],headers={'access-control-allow-origin':'*','access-control-allow-headers':'apikey,authorization,content-type'};
+  p.on('pageerror',e=>errors.push(e.message));
+  await ctx.route('**/*',r=>{
+   const u=new URL(r.request().url());if(u.hostname==='localhost')return r.continue();if(!u.hostname.endsWith('.supabase.co'))return r.abort();
+   const method=r.request().method();if(method==='OPTIONS')return r.fulfill({status:204,headers});
+   if(method==='POST'&&!(u.pathname==='/functions/v1/nexus-chat'&&r.request().postDataJSON().action==='status')&&u.pathname!=='/auth/v1/token')dataCalls.push(u.pathname);
+   const vals={'/auth/v1/token':{access_token:'fixture-token',refresh_token:'fixture-ref',expires_in:3600},'/auth/v1/user':{id:'fixture-uid',email:'foto@example.invalid',email_confirmed_at:'2026-12-12',app_metadata:{}},'/functions/v1/nexus-chat':{enabled:true}};
+   return r.fulfill({status:200,headers,json:vals[u.pathname]??[]});
+  });
+  await p.goto('http://localhost:'+local.address().port+'/conta.html');
+  await p.locator('#email').fill('foto@example.invalid');await p.locator('#pass').fill('senha-ficticia');await p.locator('#authSubmit').click();
+  await p.waitForFunction(()=>!document.querySelector('#plus').disabled&&document.querySelector('#private').hidden===false);
+  const data=await p.evaluate(()=>{const c=document.createElement('canvas');c.width=240;c.height=160;const x=c.getContext('2d');x.fillStyle='rgb(100,80,70)';x.fillRect(0,0,240,160);x.fillStyle='rgb(140,95,150)';x.fillRect(120,0,120,160);return c.toDataURL().split(',')[1]});
+  const file={name:'foto-ficticia.png',mimeType:'image/png',buffer:Buffer.from(data,'base64')};
+  await p.locator('#fileImage').setInputFiles(file);await p.locator('#editAttachment').click();await p.locator('#photoEditor[open]').waitFor();
+  await p.waitForFunction(()=>!document.querySelector('#peBrightness').disabled);
+  const pixel=()=>p.locator('#peCanvas').evaluate(c=>c.getContext('2d').getImageData(5,5,1,1).data[0]);
+  assert.equal(await pixel(),100);
+  await p.locator('#peBrightness').fill('130');assert.ok(await pixel()>=129);
+  await p.locator('#peBefore').click();assert.equal(await pixel(),100);
+  await p.locator('#peBefore').click();assert.ok(await pixel()>=129);
+  await p.locator('#peCrop').click();
+  const b=await p.locator('#peCanvas').boundingBox();
+  await p.mouse.move(b.x+b.width*.1,b.y+b.height*.2);await p.mouse.down();await p.mouse.move(b.x+b.width*.6,b.y+b.height*.7,{steps:8});await p.mouse.up();
+  await p.locator('#peConfirmCrop').click();
+  const size=()=>p.locator('#peCanvas').evaluate(c=>[c.width,c.height]);
+  assert.deepEqual(await size(),[120,80]);
+  await p.locator('#peBefore').click();assert.deepEqual(await size(),[240,160]);
+  const dl=p.waitForEvent('download');await p.locator('#peDownload').click();const result=await dl;
+  assert.equal(result.suggestedFilename(),'foto-ficticia-editada.jpg');
+  const jpg=fs.readFileSync(await result.path());assert.equal(jpg.readUInt16BE(0),0xffd8);assert.notDeepEqual(jpg,file.buffer);
+  await p.getByText('Cópia gerada em JPG. O original foi preservado.',{exact:true}).waitFor();
+  assert.match(await p.locator('#attachmentName').textContent(),/^foto-ficticia.png/);
+  await p.locator('#peClose').click();
+  await p.locator('#plus').click();await p.locator('#choosePhotoEditor').waitFor();
+  const f=p.waitForEvent('filechooser');await p.locator('#choosePhotoEditor').click();await (await f).setFiles(file);
+  await p.waitForFunction(()=>!document.querySelector('#peCrop').disabled);
+  await p.locator('#peSquare').click();assert.deepEqual(await size(),[160,160]);
+  await p.locator('#peReset').click();assert.deepEqual(await size(),[240,160]);
+  p.on('dialog',d=>d.accept());await p.locator('#peUse').click();
+  await p.getByText('Cópia pronta no chat. Nada foi enviado.',{exact:true}).filter({visible:true}).waitFor();
+  assert.match(await p.locator('#attachmentName').textContent(),/^foto-ficticia-editada.jpg/);
+  assert.equal(await p.locator('#photoEditor').isVisible(),false);assert.deepEqual(dataCalls,[]);assert.deepEqual(errors,[]);
+  console.log('OK: abrir de dois jeitos, brilho, antes/depois, corte livre e quadrado, baixar, restaurar, original preservado e cópia no chat sem envio.');
+ }finally{await browser.close();local.close()}
+})().catch(e=>{console.error(e);local.close();process.exitCode=1});
