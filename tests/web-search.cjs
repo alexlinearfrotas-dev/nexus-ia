@@ -9,7 +9,7 @@ const {chromium,devices}=require('playwright'),fs=require('node:fs'),assert=requ
   calls.push([url,o]);
   if(url===base+'/auth/v1/user')return json({id,email_confirmed_at:now().toISOString()});
   if(url===base+'/rest/v1/rpc/nexus_reserve_search')return json(grant);
-  if(url==='https://api.tavily.com/search')return upstream?json({answer:payload.answer+' https://www.gov.br/exemplo',results:[{title:'Ato oficial',url:'https://www.gov.br/exemplo',content:'Trecho de teste'},{title:'Inseguro',url:'javascript:alert(1)'},{title:'IP',url:'https://127.0.0.1/foo'}]}):json({},502);
+  if(url==='https://api.exa.ai/search')return upstream?json({output:{content:payload.answer+' https://www.gov.br/exemplo'},results:[{title:'Ato oficial',url:'https://www.gov.br/exemplo',content:'Trecho de teste'},{title:'Inseguro',url:'javascript:alert(1)'},{title:'IP',url:'https://127.0.0.1/foo'}]}):json({},502);
   throw Error('Unexpected outbound '+url);
  };
  const head={authorization:'Bearer test',origin:'https://alexlinearfrotas-dev.github.io','content-type':'application/json'};
@@ -22,10 +22,10 @@ const {chromium,devices}=require('playwright'),fs=require('node:fs'),assert=requ
  assert.equal((await enabled(rq('Pesquise alguém: pessoa@example.com'))).status,400);assert.equal(calls.length,1);
  grant=false;assert.equal((await enabled(rq('Quais as notícias de hoje?'))).status,429);assert.equal(calls.length,3);
  grant=true;upstream=false;assert.equal((await enabled(rq('Quais as notícias de hoje?'))).status,502);assert.equal(calls.length,6);
- upstream=true;const final=await enabled(rq('Quais as notícias de hoje?'));assert.equal(final.status,200);assert.deepEqual(await final.json(),{...payload,provider:'Tavily'});
+ upstream=true;const final=await enabled(rq('Quais as notícias de hoje?'));assert.equal(final.status,200);assert.deepEqual(await final.json(),{...payload,provider:'Exa'});
  assert.equal(calls.length,9);const providerBody=JSON.parse(calls.at(-1)[1].body);
- assert.equal(providerBody.search_depth,'basic');assert.equal(providerBody.auto_parameters,false);assert.equal(providerBody.time_range,'week');
- assert.equal(calls.at(-1)[1].headers.authorization,'Bearer fake-key');assert.equal(calls.at(-2)[1].headers.authorization,'Bearer fake-service');
+ assert.equal(providerBody.type,'auto');assert.equal(providerBody.numResults,5);assert.equal(providerBody.userLocation,'BR');assert.equal(providerBody.outputSchema.type,'text');assert.deepEqual(providerBody.contents,{highlights:true});
+ assert.equal(calls.at(-1)[1].headers['x-api-key'],'fake-key');assert.equal(calls.at(-2)[1].headers.authorization,'Bearer fake-service');
  const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||'/tmp/preview-chromium',args:['--no-sandbox']});
  try{
   let priced=false,staleQuote=false;

@@ -1,5 +1,5 @@
 const origin='https://alexlinearfrotas-dev.github.io';
-const provider='https://api.tavily.com/search';
+const provider='https://api.exa.ai/search';
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const protectedQuery=/(?:@|https?:|www\.|\n|\b(?:cpf|cnpj|rg|pix|senha|token|api key|contrato|orçamento|proposta|telefone|whatsapp|cliente|meu|minha|nosso|nossa)\b|(?:\D|^)(?:\d[\s().+-]*){8,}(?:\D|$))/iu;
 const clip=(s,n)=>typeof s==='string'?s.trim().slice(0,n):'';
@@ -45,10 +45,9 @@ export function searchHandler({base,anon,service,key,enabled=false,now=()=>new D
    const quota=await f(base+'/rest/v1/rpc/nexus_reserve_search',{method:'POST',headers:{authorization:'Bearer '+service,apikey:service,'content-type':'application/json'},body:JSON.stringify({p_user:user.id})});
    if(!quota.ok)return out({error:'Não foi possível conferir o limite de pesquisa.'},503);
    if(await quota.json()!==true)return out({error:'O limite do piloto de pesquisa foi atingido. Tente mais tarde.'},429);
-   const news=/(?:\bnot[ií]cia|\bmanchete)/iu.test(query);
-   const payload={query,search_depth:'basic',max_results:5,topic:news?'news':'general',include_answer:'basic',include_raw_content:false,include_images:false,auto_parameters:false};
-   if(news)payload.time_range='week';else payload.country='brazil';
-   const answer=await f(provider,{method:'POST',headers:{authorization:'Bearer '+key,'content-type':'application/json'},body:JSON.stringify(payload)});
+   const payload={query,type:'auto',numResults:5,userLocation:'BR',contents:{highlights:true},outputSchema:{type:'text',description:'Responda em português do Brasil e use até 900 caracteres. Use apenas as páginas encontradas, sem inventar. Para fatos atuais informe a data do dado, não a data de consulta. Em cotações do Ibovespa, informe pontos, variação, data e se é fechamento. Em compras, compare modelo e preço anunciado; não invente frete ou estoque. Se não encontrar dados suficientes, diga isso.'}};
+   const answer=await f(provider,{method:'POST',headers:{'x-api-key':key,'content-type':'application/json'},body:JSON.stringify(payload)});
+   if(answer.status===402||answer.status===429)return out({error:'A busca gratuita está indisponível ou chegou ao limite. Nenhuma busca alternativa foi feita.'},429);
    if(!answer.ok)return out({error:'O buscador não conseguiu responder agora.'},502);
    const data=await answer.json(),seen=new Set(),sources=[];
    for(const val of Array.isArray(data.results)?data.results.slice(0,10):[]){
@@ -56,7 +55,7 @@ export function searchHandler({base,anon,service,key,enabled=false,now=()=>new D
     if(sources.length===5)break;
    }
    if(!sources.length)return out({error:'Não encontrei fontes para confirmar a resposta. Tente outra pergunta.'},404);
-   return out({answer:summary(data.answer),sourceCount:sources.length,checkedAt:now().toISOString(),provider:'Tavily'});
+   return out({answer:summary(data.output?.content),sourceCount:sources.length,checkedAt:now().toISOString(),provider:'Exa'});
   }catch{return out({error:'A consulta não pôde ser concluída. Nenhuma nova tentativa foi feita automaticamente.'},502)}
  };
 }
