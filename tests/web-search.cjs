@@ -1,8 +1,9 @@
 const {chromium,devices}=require('playwright'),fs=require('node:fs'),assert=require('node:assert/strict');
 (async()=>{
  const {searchHandler}=await import('../supabase/functions/nexus-search/handler.mjs');
- let calls=[],grant=true,upstream=true,marketOutput=null;
+ let calls=[],grant=true,upstream=true,marketOutput=null,fixtureVisual=null;
  const official='https://www.b3.com.br/cotacao', other='https://example.org/semana';
+ const placePage='https://bistrodeteste.example.com/unidade', placeVisual='https://bistrodeteste.example.com/fachada.png';
  const ground=(fields,cite=official)=>fields.map(field=>({field,confidence:'high',citations:[{url:cite}]}));
  const fixture=(fields, extras=[])=>({content:fields,grounding:[...ground(Object.keys(fields)),...extras]});
  const context='As fontes associaram o recuo à queda do petróleo e à cautela com decisões sobre juros.';
@@ -15,7 +16,7 @@ const {chromium,devices}=require('playwright'),fs=require('node:fs'),assert=requ
   calls.push([url,o]);
   if(url===base+'/auth/v1/user')return json({id,email_confirmed_at:now().toISOString()});
   if(url===base+'/rest/v1/rpc/nexus_reserve_search')return json(grant);
-  if(url==='https://api.exa.ai/search'&&marketOutput)return json({output:marketOutput,results:[{title:'B3',url:official},{title:'Resumo da semana',url:other}]});
+  if(url==='https://api.exa.ai/search'&&marketOutput)return json({output:marketOutput,results:[{title:'B3',url:official},{title:'Resumo da semana',url:other},{title:'Bistrô de teste - unidade',url:placePage,image:fixtureVisual??placeVisual}]});
   if(url==='https://api.exa.ai/search')return upstream?json({output:{content:payload.answer+' https://www.gov.br/exemplo'},results:[{title:'Ato oficial',url:'https://www.gov.br/exemplo',content:'Trecho de teste'},{title:'Inseguro',url:'javascript:alert(1)'},{title:'IP',url:'https://127.0.0.1/foo'}]}):json({},502);
   throw Error('Unexpected outbound '+url);
  };
@@ -69,10 +70,16 @@ const {chromium,devices}=require('playwright'),fs=require('node:fs'),assert=requ
  assert.equal((await (await friday(rq(marketText))).json()).market,null);
  marketOutput=fixture(closing);marketOutput.grounding.find(g=>g.field==='state').confidence='low';
  assert.equal((await (await friday(rq(marketText))).json()).market,null);
- marketOutput={content:{nameOne:'Bistrô de teste',addressOne:'Rua Exemplo, 12, São Paulo',nameTwo:'Pizzaria sem evidência',addressTwo:'Rua Teste, 3, São Paulo'},grounding:[...ground(['nameOne','addressOne','nameTwo']),...ground(['addressTwo'],other)]};
+ marketOutput={content:{nameOne:'Bistrô de teste',addressOne:'Rua Exemplo, 12, São Paulo',nameTwo:'Pizzaria sem evidência',addressTwo:'Rua Teste, 3, São Paulo'},grounding:[...ground(['nameOne','addressOne','nameTwo'],placePage),...ground(['addressTwo'],other)]};
  const diningReply=await (await marketHandler(rq('Onde comer em São Paulo?'))).json();
- assert.deepEqual(diningReply.places,[{name:'Bistrô de teste',address:'Rua Exemplo, 12, São Paulo'}]);
+ assert.deepEqual(diningReply.places,[{name:'Bistrô de teste',address:'Rua Exemplo, 12, São Paulo',visual:{url:placeVisual,kind:'photo'}}]);
  assert.equal(diningReply.answer,'');
+ for(const invalid of ['https://unknown.example.com/other.png','https://bistrodeteste.example.com/fachada.png?trk=abc','https://bistrodeteste.example.com/vector.svg']){
+  fixtureVisual=invalid;
+  const reply=await (await marketHandler(rq('Onde comer em São Paulo?'))).json();
+  assert.equal(reply.places.length,1);assert.equal(reply.places[0].visual,undefined);
+ }
+ fixtureVisual=null;
  assert.equal((await (await marketHandler(rq('Onde encontrar barbearias e salões de cabelo em São Paulo?'))).json()).places?.length,1);
  marketOutput=null;
  const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||'/tmp/preview-chromium',args:['--no-sandbox']});
@@ -200,11 +207,28 @@ const {chromium,devices}=require('playwright'),fs=require('node:fs'),assert=requ
   await p.getByText('Consulta: Onde cortar o cabelo lugares próximos',{exact:true}).waitFor();
   assert.match(posts.at(-1).query,/Onde encontrar barbearias e salões de cabelo em São Paulo, SP/);
   await p.getByRole('heading',{name:'Lugares na região'}).waitFor();
+  assert.equal(await p.locator('.place-thumb img').count(),0);
+  await p.route(placeVisual,r=>r.fulfill({contentType:'image/png',body:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLttAAAAABJRU5ErkJggg==','base64')}));
+  await p.getByRole('button',{name:'Mostrar imagens dos locais'}).click();
+  await p.locator('.place-thumb img').waitFor();
+  assert.equal(await p.locator('.place-thumb img').getAttribute('referrerpolicy'),'no-referrer');
   assert.doesNotMatch(posts.at(-1).query,/23.5505|46.6333/);
   await p.context().setGeolocation({latitude:40.71,longitude:-74,accuracy:30});
   const beforeOutside=posts.length;
   await p.locator('#message').fill('Onde comer por perto?');await p.locator('#askAI').click();
   await p.getByText(/Qual cidade ou bairro você quer que eu pesquise/).waitFor();assert.equal(posts.length,beforeOutside);
+  await p.locator('#newTop').click();
+  const startTv=posts.length, chatBeforeTv=ordinary.length;
+  await p.locator('#message').fill('Quero comprar uma tv onde está mais barato hj');
+  await p.locator('#askAI').click();
+  await p.getByText(/Qual tamanho de TV você procura/).waitFor();
+  assert.equal(posts.length,startTv);assert.equal(ordinary.length,chatBeforeTv);
+  await p.getByRole('button',{name:'50″',exact:true}).click();
+  assert.equal(posts.length,startTv);
+  assert.equal(await p.locator('#message').inputValue(),'50 polegadas');
+  await p.locator('#askAI').click();await p.getByText('Consulta: 50 polegadas',{exact:true}).waitFor();
+  assert.match(posts.at(-1).query,/Onde comprar TV de 50 polegadas.*frete ou estoque/);
+  assert.equal(ordinary.length,chatBeforeTv);
   assert.deepEqual(errors,[]);
  }finally{await browser.close()}
  console.log('OK: flag, sessão, origem, privacidade, cota, sem retry, fontes HTTPS, consentimento, auto e bypass no Android simulado.');

@@ -9,15 +9,33 @@ function validSource(raw){
  try{
   const u=new URL(raw?.url);
   if(u.protocol!=='https:'||u.username||u.password||u.port||u.hostname.length<5||!u.hostname.includes('.')||/^(\d|localhost\b)|\.(local|localhost|internal|test|invalid|onion)$/i.test(u.hostname)||u.href.length>2048)return null;
-  u.hash='';const title=clip(raw?.title,160),snippet=clip(raw?.content,380);return title?{url:u.href,title,snippet}:null;
+  u.hash='';const title=clip(raw?.title,160),snippet=clip(raw?.content,380);return title?{url:u.href,title,snippet,image:raw?.image,favicon:raw?.favicon}:null;
  }catch{return null}
 }
 const diningSlots=['One','Two','Three'];
 const diningSchema={type:'object',description:'Escolha até três estabelecimentos reais na região solicitada, com os nomes oficiais e os endereços completos da unidade (rua, número se publicado e município, além do bairro se disponível). Cite a página do local ou uma ficha confiável que mostre nome e endereço. Não repita o mesmo lugar, não invente telefone, horário, distância ou endereço. Omita itens sem fonte.',properties:Object.fromEntries(diningSlots.flatMap(k=>[['name'+k,{type:'string',description:'Nome publicado da unidade.'}],['address'+k,{type:'string',description:'Endereço da mesma unidade, com município.'}]]))};
-function diningCards(output,sourceUrls){
+const hostForm=h=>h.toLowerCase().replace(/^www\./,'');
+const brandForm=s=>s.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]/g,'');
+function placeVisual(name,row){
+ try{
+  const root=new URL(row.url),host=hostForm(root.hostname),brand=brandForm(host.split('.')[0]);
+  if(brand.length<5||!brandForm(name).includes(brand)||!brandForm(row.title).includes(brand))return null;
+  for(const [raw,kind] of [[row.image,'photo'],[row.favicon,'icon']]){
+   if(typeof raw!=='string'||raw.length>650)continue;
+   try{
+    const u=new URL(raw);
+    if(u.protocol!=='https:'||u.port||u.username||u.password||u.search||u.hash||hostForm(u.hostname)!==host)continue;
+    if(!/\.(?:jpe?g|png|webp|avif|ico)$/iu.test(u.pathname)||/(?:pixel|track|spacer|blank)/iu.test(u.pathname))continue;
+    return {url:u.href,kind};
+   }catch{}
+  }
+ }catch{}
+ return null;
+}
+function diningCards(output,sourceRows){
  const rec=output?.content,ground=output?.grounding;
  if(!rec||typeof rec!=='object'||!Array.isArray(ground))return [];
- const sources=new Set(sourceUrls);
+ const sources=new Map(sourceRows.map(row=>[row.url,row]));
  const evidence=field=>new Set(ground.filter(g=>g?.field===field&&g.confidence==='high'&&Array.isArray(g.citations)).flatMap(g=>g.citations.map(c=>{try{const u=new URL(c.url);u.hash='';return u.href}catch{return ''}}).filter(u=>sources.has(u))));
  const results=[],seen=new Set();
  for(const k of diningSlots){
@@ -26,8 +44,10 @@ function diningCards(output,sourceUrls){
   const name=rawName.trim(),address=rawAddress.trim(),key=name.toLocaleLowerCase('pt-BR')+'|'+address.toLocaleLowerCase('pt-BR');
   if(name.length<3||address.length<10||seen.has(key))continue;
   const a=evidence('address'+k);
-  if(![...evidence('name'+k)].some(u=>a.has(u)))continue;
-  results.push({name,address});seen.add(key);
+  const joint=[...evidence('name'+k)].filter(u=>a.has(u));
+  if(!joint.length)continue;
+  const visual=joint.map(u=>placeVisual(name,sources.get(u))).find(Boolean);
+  results.push({name,address,...(visual?{visual}:{})});seen.add(key);
  }
  return results;
 }
@@ -80,7 +100,7 @@ export function searchHandler({base,anon,service,key,enabled=false,now=()=>new D
    if(!sources.length)return out({error:'Não encontrei fontes para confirmar a resposta. Tente outra pergunta.'},404);
    const checkedAt=now();
    const market=isMarket?marketRecord(data.output,checkedAt,sources.map(s=>s.url)):null;
-   return out({answer:isMarket||isDining?'':summary(data.output?.content),...(isDining?{places:diningCards(data.output,sources.map(s=>s.url))}:{}),sourceCount:sources.length,checkedAt:checkedAt.toISOString(),provider:'Exa',...(isMarket?{market}:{})});
+   return out({answer:isMarket||isDining?'':summary(data.output?.content),...(isDining?{places:diningCards(data.output,sources)}:{}),sourceCount:sources.length,checkedAt:checkedAt.toISOString(),provider:'Exa',...(isMarket?{market}:{})});
   }catch{return out({error:'A consulta não pôde ser concluída. Nenhuma nova tentativa foi feita automaticamente.'},502)}
  };
 }
