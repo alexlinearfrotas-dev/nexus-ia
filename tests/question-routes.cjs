@@ -23,12 +23,21 @@ const cases=[
  ['private','Pesquise na web minha senha secreta'],
  ['creative','Crie uma notícia fictícia sobre o dia de hoje.'],
  ['creative','Crie um roteiro ambientado na bolsa hoje.'],
+ ['logic','Qual será o preço final se uma peça custa R$ 180 e recebe 15% de desconto?'],
+ ['logic','Uma equipe trabalha 6 horas para montar 12 peças. Em quantas horas monta 20 no mesmo ritmo?'],
+ ['study','Quero montar um plano de estudos de geometria hoje, pode ser?'],
+ ['study','Me ensine a revisar meu texto sem reescrever.'],
+ ['research','Últimas notícias sobre energia solar'],
+ ['research','Cotação do dólar'],
+ ['research','Consulte na internet as causas da Revolução Francesa'],
+ ['private','Pesquise no Google o endereço do meu cliente exemplo@example.com'],
 ];
 (async()=>{
  const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||'/tmp/preview-chromium',args:['--no-sandbox']});
  try{
  const p=await browser.newPage({...devices['Pixel 7'],viewport:{width:360,height:720},serviceWorkers:'block'});
- const posted=[], chatted=[], wiki=[], errors=[];const account='qa-'+Date.now();let cancelConsent=false;
+ p.setDefaultTimeout(6500);
+ const posted=[], chatted=[], wiki=[], errors=[];const account='qa-'+Date.now();let cancelConsent=false,searchFailure=0,holdSearch=null;
  p.on('pageerror',e=>errors.push(e.message));
  p.on('dialog',d=>cancelConsent?d.dismiss():d.accept());
  const html=fs.readFileSync(process.env.TEST_PAGE||'conta.html','utf8');
@@ -49,6 +58,8 @@ const cases=[
   if(u.pathname.endsWith('/nexus-search')){
    if(method==='GET')return j({enabled:true});
    posted.push(r.request().postDataJSON());
+   if(holdSearch)await holdSearch;
+   if(searchFailure)return j({error:'Busca indisponível para teste ('+searchFailure+').'},searchFailure);
    return j({answer:'Pesquisa simulada.',sourceCount:1,checkedAt:'2026-12-12T02:10:00Z',provider:'Exa'});
   }
   if(u.pathname.endsWith('/nexus-chat')){
@@ -73,7 +84,7 @@ const cases=[
   if(got==='research')assert.deepEqual(Object.keys(posted.at(-1)),['query']);
   if(got==='chat')assert.equal(chatted.at(-1).message,q);
  }
- if(wrong.length){console.error(wrong);throw Error(wrong.length+' rotas incorretas de '+cases.length);}
+ if(wrong.length)console.error('Rotas incorretas:',wrong);
  await p.locator('#newTop').click();
  await p.locator('#message').fill('Me dê uma pista sobre frações sem resolver.');
  await p.locator('#askAI').click();await p.waitForFunction(()=>!document.querySelector('#message').disabled);
@@ -94,7 +105,56 @@ const cases=[
  assert.deepEqual(wiki,['Como funciona a fotossíntese?']);
  assert.equal(chatted.at(-1).useMemory,false);assert.deepEqual(chatted.at(-1).history,[]);
  assert.match(chatted.at(-1).message,/\[1\] Fotossíntese/);
+ const waitReady=()=>p.waitForFunction(()=>!document.querySelector('#message').disabled);
+ const send=async q=>{if(q!==undefined)await p.locator('#message').fill(q);await p.locator('#askAI').click();await waitReady()};
+ const scenarios=[
+  ['Erro 429 preserva o rascunho sem chamada extra',async()=>{
+   const q='Qual o preço do dólar hoje?',a=posted.length,b=chatted.length;
+   searchFailure=429;await send(q);searchFailure=0;
+   assert.equal(await p.locator('#message').inputValue(),q);
+   assert.equal(posted.length,a+1);assert.equal(chatted.length,b);
+   assert.match(await p.locator('#chatStatus').textContent(),/(?:HTTP 429|busca gratuita atingiu o limite).*O texto foi mantido/i);
+  }],
+  ['Erro 502 permite reenviar a busca manual',async()=>{
+   const q='História do telégrafo elétrico',a=posted.length,b=chatted.length;
+   await p.locator('#message').fill(q);await p.locator('#plus').click();await p.locator('#webSearchMode').click();
+   searchFailure=502;await send();searchFailure=0;
+   assert.equal(await p.locator('#message').inputValue(),q);
+   assert.equal(posted.length,a+1);assert.equal(chatted.length,b);
+   await send();
+   assert.equal(posted.length,a+2);assert.equal(chatted.length,b);
+  }],
+  ['Cancelar a consulta permite editar o texto sem resposta tardia',async()=>{
+   const q='Qual a previsão do tempo para amanhã?',a=posted.length,b=chatted.length;
+   let release;holdSearch=new Promise(r=>release=r);
+   try{
+    await p.locator('#message').fill(q);await p.locator('#askAI').click();
+    for(let attempt=0;attempt<100&&posted.length===a;attempt++)await new Promise(r=>setTimeout(r,10));
+    assert.equal(posted.length,a+1);
+    await p.locator('#stopAnswer').click();await waitReady();
+    assert.equal(await p.locator('#message').inputValue(),q);
+    assert.equal(chatted.length,b);
+    assert.equal(await p.locator('.web-result').count(),0);
+   }finally{holdSearch=null;release();}
+  }],
+  ['Resultado temporário não reaparece depois de uma resposta comum',async()=>{
+   await send('Resuma as notícias de hoje');assert.equal(await p.locator('.web-result').count(),1);
+   await send('Me ajude a estudar frações.');
+   assert.equal(await p.locator('.web-result').count(),0);
+  }],
+  ['Busca não acompanha o usuário ao abrir nova conversa',async()=>{
+   await send('Qual a previsão do tempo para hoje?');assert.equal(await p.locator('.web-result').count(),1);
+   await p.locator('#newTop').click();
+   assert.equal(await p.locator('.web-result').count(),0);
+  }],
+ ];
+ const failures=[];
+ for(const [name,scenario] of scenarios){
+  await p.locator('#newTop').click();
+  try{await scenario();console.log('OK: '+name);}catch(e){failures.push(name);console.error(name+': '+e.message);}
+ }
+ if(failures.length||wrong.length)throw Error(wrong.length+' rotas e '+failures.length+' cenários falharam.');
  assert.deepEqual(errors,[]);
- console.log('OK: '+cases.length+' perguntas de lógica, estudos, pesquisa, privacidade e criação; contexto de estudo; Wikipédia com consentimento. Provedores simulados.');
+ console.log('OK: '+cases.length+' perguntas e '+scenarios.length+' cenários de lógica, estudos, pesquisa, privacidade e criação; contexto de estudo; Wikipédia com consentimento. Provedores simulados.');
  }finally{await browser.close();}
 })().catch(e=>{console.error(e);process.exitCode=1});

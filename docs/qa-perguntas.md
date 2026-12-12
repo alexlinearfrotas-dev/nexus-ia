@@ -5,3 +5,6 @@ Execute `node tests/question-routes.cjs` (Playwright com Chromium, indique `CHRO
 - Estudos: explicações, exercícios e pedidos de pistas ficam no chat; continuação recebe o contexto. O modo Wikipédia não consulta sem consentimento e usa os trechos públicos sem enviar o histórico ou acionar memória.
 - Criação: notícias fictícias e roteiros não disparam consulta automática.
 A suíte verifica fluxo, dados transmitidos e tratamento de consentimento. Não avalia o texto gerado pelo Gemini nem a relevância dos resultados do Exa. Para confirmar na produção com uma conta de teste autorizada, exemplos: “Quanto é 15% de 240?” (36, sem busca); “Encontre estudos sobre o sono e a memória” (pesquisa, sem inventar referências); “Me dê uma pista sobre frações sem resolver” seguido de “Pode dar outra pista?” (contexto preservado, sem gabarito).
+
+## Casos adicionais (4.41)
+O teste inclui 31 perguntas de encaminhamento e 5 cenários de recuperação. Extensões: contas com condições declaradas no meio da frase, planos de estudos com “hoje”, cotações e notícias digitadas sem ponto de interrogação. A suíte também verifica limite 429, falha HTTP 502 com nova tentativa manual, cancelamento em andamento e comportamento do cartão temporário após nova resposta ou nova conversa. Chamadas externas continuam simuladas.
