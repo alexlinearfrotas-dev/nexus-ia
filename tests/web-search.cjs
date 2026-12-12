@@ -69,22 +69,27 @@ const {chromium,devices}=require('playwright'),fs=require('node:fs'),assert=requ
  assert.equal((await (await friday(rq(marketText))).json()).market,null);
  marketOutput=fixture(closing);marketOutput.grounding.find(g=>g.field==='state').confidence='low';
  assert.equal((await (await friday(rq(marketText))).json()).market,null);
+ marketOutput={content:{nameOne:'Bistrô de teste',addressOne:'Rua Exemplo, 12, São Paulo',nameTwo:'Pizzaria sem evidência',addressTwo:'Rua Teste, 3, São Paulo'},grounding:[...ground(['nameOne','addressOne','nameTwo']),...ground(['addressTwo'],other)]};
+ const diningReply=await (await marketHandler(rq('Onde comer em São Paulo?'))).json();
+ assert.deepEqual(diningReply.places,[{name:'Bistrô de teste',address:'Rua Exemplo, 12, São Paulo'}]);
+ assert.equal(diningReply.answer,'');
  marketOutput=null;
  const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||'/tmp/preview-chromium',args:['--no-sandbox']});
  try{
-  let priced=false,staleQuote=false;
+  let priced=false,staleQuote=false,meshReads=0;
   const p=await browser.newPage({...devices['Pixel 7'],viewport:{width:360,height:720},serviceWorkers:'block'}), posts=[], ordinary=[], errors=[];
   p.on('dialog',d=>d.accept());p.on('pageerror',e=>errors.push(e.message));
   await p.route('**/*',r=>{
    const u=new URL(r.request().url());
    if(u.hostname==='nexus.test'&&u.pathname==='/conta.html')return r.fulfill({contentType:'text/html',body:fs.readFileSync('conta.html','utf8')});
+   if(u.hostname==='nexus.test'&&u.pathname==='/data/br-municipios-ibge.json.gz'){meshReads++;return r.fulfill({contentType:'application/gzip',body:fs.readFileSync('data/br-municipios-ibge.json.gz')});}
    if(!u.hostname.endsWith('.supabase.co'))return r.abort();
    const headers={'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'authorization,apikey,content-type','Access-Control-Allow-Methods':'GET, POST, OPTIONS'};
    if(r.request().method()==='OPTIONS')return r.fulfill({status:204,headers});
    const j=(a)=>r.fulfill({status:200,headers,json:a});
    if(u.pathname==='/functions/v1/nexus-search'){
     if(r.request().method()==='GET')return j({enabled:true});
-    posts.push(r.request().postDataJSON());return j(priced?{...marketReply,answer:staleQuote?'O Ibovespa fechou em 143.250,40 pontos, em queda de 0,84%.':'Alta semanal de 0,52%.',market:staleQuote?null:marketReply.market}:payload);
+    posts.push(r.request().postDataJSON());if(/^Onde comer em /i.test(posts.at(-1).query))return j(diningReply);return j(priced?{...marketReply,answer:staleQuote?'O Ibovespa fechou em 143.250,40 pontos, em queda de 0,84%.':'Alta semanal de 0,52%.',market:staleQuote?null:marketReply.market}:payload);
    }
    if(u.pathname.endsWith('/nexus-chat')){
     const data=r.request().postDataJSON();
@@ -170,6 +175,29 @@ const {chromium,devices}=require('playwright'),fs=require('node:fs'),assert=requ
   await p.getByText('Consulta: Em Embu das Artes',{exact:true}).waitFor();
   assert.match(posts.at(-1).query,/Onde comer em Embu das Artes/);
   assert.equal(ordinary.length,beforeOrdinary);
+  assert.equal(meshReads,0);
+  await p.locator('#newTop').click();
+  const intro=p.getByRole('region',{name:'Localização opcional'});
+  await intro.waitFor();await p.context().grantPermissions(['geolocation'],{origin:'https://nexus.test'});
+  await p.context().setGeolocation({latitude:-23.5505,longitude:-46.6333,accuracy:30});
+  await intro.getByRole('button',{name:'Ativar localização'}).click();
+  await p.locator('#chatStatus').getByText('Localização ativada para buscas na região.',{exact:true}).waitFor();
+  assert.equal(meshReads,0);
+  await p.locator('#message').fill('Tô com fome');await p.locator('#askAI').click();await p.waitForFunction(()=>!document.querySelector('#message').disabled);
+  await p.locator('#message').fill('Quero pedir na região o que tem de referência');
+  await p.locator('#askAI').click();
+  await p.getByText('Região usada: São Paulo, SP (cidade aproximada)',{exact:true}).waitFor();
+  assert.match(posts.at(-1).query,/Onde comer em São Paulo, SP/);
+  assert.deepEqual(Object.keys(posts.at(-1)),['query']);
+  assert.doesNotMatch(posts.at(-1).query,/23.5505|46.6333/);
+  assert.equal(meshReads,1);
+  await p.getByText('Bistrô de teste',{exact:true}).waitFor();
+  assert.match(await p.getByRole('link',{name:'Abrir no mapa'}).getAttribute('href'),/^https:\/\/www.google.com\/maps\/search/);
+  assert.equal(await p.getByText('Pizzaria sem evidência').count(),0);
+  await p.context().setGeolocation({latitude:40.71,longitude:-74,accuracy:30});
+  const beforeOutside=posts.length;
+  await p.locator('#message').fill('Onde comer por perto?');await p.locator('#askAI').click();
+  await p.getByText(/Qual cidade ou bairro você quer que eu pesquise/).waitFor();assert.equal(posts.length,beforeOutside);
   assert.deepEqual(errors,[]);
  }finally{await browser.close()}
  console.log('OK: flag, sessão, origem, privacidade, cota, sem retry, fontes HTTPS, consentimento, auto e bypass no Android simulado.');

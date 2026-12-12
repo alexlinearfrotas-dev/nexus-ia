@@ -12,6 +12,25 @@ function validSource(raw){
   u.hash='';const title=clip(raw?.title,160),snippet=clip(raw?.content,380);return title?{url:u.href,title,snippet}:null;
  }catch{return null}
 }
+const diningSlots=['One','Two','Three'];
+const diningSchema={type:'object',description:'Escolha até três estabelecimentos reais na região solicitada, com os nomes oficiais e os endereços completos da unidade (rua, número se publicado e município, além do bairro se disponível). Cite a página do local ou uma ficha confiável que mostre nome e endereço. Não repita o mesmo lugar, não invente telefone, horário, distância ou endereço. Omita itens sem fonte.',properties:Object.fromEntries(diningSlots.flatMap(k=>[['name'+k,{type:'string',description:'Nome publicado da unidade.'}],['address'+k,{type:'string',description:'Endereço da mesma unidade, com município.'}]]))};
+function diningCards(output,sourceUrls){
+ const rec=output?.content,ground=output?.grounding;
+ if(!rec||typeof rec!=='object'||!Array.isArray(ground))return [];
+ const sources=new Set(sourceUrls);
+ const evidence=field=>new Set(ground.filter(g=>g?.field===field&&g.confidence==='high'&&Array.isArray(g.citations)).flatMap(g=>g.citations.map(c=>{try{const u=new URL(c.url);u.hash='';return u.href}catch{return ''}}).filter(u=>sources.has(u))));
+ const results=[],seen=new Set();
+ for(const k of diningSlots){
+  const rawName=rec['name'+k],rawAddress=rec['address'+k];
+  if(typeof rawName!=='string'||typeof rawAddress!=='string'||rawName.length>110||rawAddress.length>210||/[<>@]|https?:|www\./iu.test(rawName+' '+rawAddress))continue;
+  const name=rawName.trim(),address=rawAddress.trim(),key=name.toLocaleLowerCase('pt-BR')+'|'+address.toLocaleLowerCase('pt-BR');
+  if(name.length<3||address.length<10||seen.has(key))continue;
+  const a=evidence('address'+k);
+  if(![...evidence('name'+k)].some(u=>a.has(u)))continue;
+  results.push({name,address});seen.add(key);
+ }
+ return results;
+}
 async function smallBody(req){
  const reader=req.body?.getReader();if(!reader)return null;
  const parts=[];let count=0;
@@ -46,9 +65,10 @@ export function searchHandler({base,anon,service,key,enabled=false,now=()=>new D
    const quota=await f(base+'/rest/v1/rpc/nexus_reserve_search',{method:'POST',headers:{authorization:'Bearer '+service,apikey:service,'content-type':'application/json'},body:JSON.stringify({p_user:user.id})});
    if(!quota.ok)return out({error:'Não foi possível conferir o limite de pesquisa.'},503);
    if(await quota.json()!==true)return out({error:'O limite do piloto de pesquisa foi atingido. Tente mais tarde.'},429);
-   const isMarket=isMarketQuery(query), started=now();
+   const isDining=/^onde comer em\s+\p{L}/iu.test(query),isMarket=!isDining&&isMarketQuery(query), started=now();
    const payload={query,type:'auto',numResults:5,userLocation:'BR',contents:{highlights:true},outputSchema:{type:'text',description:'Responda em português do Brasil e use até 900 caracteres. Use apenas as páginas encontradas, sem inventar. Para fatos atuais informe a data do dado, não a data de consulta. Em compras, só compare preços do mesmo modelo e variante (por exemplo voltagem), identifique preço anunciado e diga se frete e estoque não foram confirmados. Não declare o menor preço de toda a internet. Se não encontrar dados suficientes, diga isso.'}};
    if(isMarket)payload.outputSchema=quoteSchema(spClock(started).day);
+   else if(isDining)payload.outputSchema=diningSchema;
    const answer=await f(provider,{method:'POST',headers:{'x-api-key':key,'content-type':'application/json'},body:JSON.stringify(payload)});
    if(answer.status===402||answer.status===429)return out({error:'A busca gratuita está indisponível ou chegou ao limite. Nenhuma busca alternativa foi feita.'},429);
    if(!answer.ok)return out({error:'O buscador não conseguiu responder agora.'},502);
@@ -60,7 +80,7 @@ export function searchHandler({base,anon,service,key,enabled=false,now=()=>new D
    if(!sources.length)return out({error:'Não encontrei fontes para confirmar a resposta. Tente outra pergunta.'},404);
    const checkedAt=now();
    const market=isMarket?marketRecord(data.output,checkedAt,sources.map(s=>s.url)):null;
-   return out({answer:isMarket?'':summary(data.output?.content),sourceCount:sources.length,checkedAt:checkedAt.toISOString(),provider:'Exa',...(isMarket?{market}:{})});
+   return out({answer:isMarket||isDining?'':summary(data.output?.content),...(isDining?{places:diningCards(data.output,sources.map(s=>s.url))}:{}),sourceCount:sources.length,checkedAt:checkedAt.toISOString(),provider:'Exa',...(isMarket?{market}:{})});
   }catch{return out({error:'A consulta não pôde ser concluída. Nenhuma nova tentativa foi feita automaticamente.'},502)}
  };
 }
