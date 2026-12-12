@@ -1,3 +1,4 @@
+import { reserveConsent, reserveEligible, tryReserve } from './reserve.mjs';
 import { isMarketQuery, marketRecord, quoteSchema, spClock } from './market.mjs';
 import { offerCategory, offerSchema, offerCards } from './offers.mjs';
 const origin='https://alexlinearfrotas-dev.github.io';
@@ -64,7 +65,7 @@ async function smallBody(req){
   return JSON.parse(await new Blob(parts).text());
  }catch{return null}
 }
-export function searchHandler({base,anon,service,key,enabled=false,now=()=>new Date(),fetcher=fetch}){
+export function searchHandler({base,anon,service,key,enabled=false,reserveKey='',reserveEnabled=false,now=()=>new Date(),fetcher=fetch}){
  return async req=>{
   const c={'access-control-allow-origin':origin,'access-control-allow-headers':'authorization,apikey,content-type','access-control-allow-methods':'GET,POST,OPTIONS','vary':'Origin','cache-control':'no-store','x-content-type-options':'nosniff'};
   const out=(data,status=200)=>Response.json(data,{status,headers:c});
@@ -75,14 +76,15 @@ export function searchHandler({base,anon,service,key,enabled=false,now=()=>new D
   if(!/^Bearer \S+$/.test(auth))return out({error:'Entre na sua conta.'},401);
   if(!base||!anon||!service||!enabled||!key)return req.method==='GET'?out({enabled:false}):out({error:'Pesquisa na web ainda não está disponível.'},503);
   try{
+   const reserveActive=reserveEnabled===true&&typeof reserveKey==='string'&&!!reserveKey.trim();
    const f=(url,opts={})=>fetcher(url,{redirect:'error',cache:'no-store',signal:AbortSignal.timeout(13000),...opts});
    const id=await f(base+'/auth/v1/user',{headers:{apikey:anon,authorization:auth}});
    if(!id.ok)return out({error:'Sessão inválida.'},401);
    const user=await id.json();
    if(!uuid.test(user?.id)||!user.email_confirmed_at||user.is_anonymous)return out({error:'Confirme sua conta.'},403);
-   if(req.method==='GET')return out({enabled:true});
+   if(req.method==='GET')return out(reserveActive?{enabled:true,reserve:'Tavily'}:{enabled:true});
    const body=await smallBody(req);const query=typeof body?.query==='string'?body.query.trim():'';
-   if(!body||Array.isArray(body)||Object.keys(body).length!==1||query.length<5||query.length>280||protectedQuery.test(query))return out({error:'Use só uma pergunta curta e pública, sem dados pessoais ou do projeto.'},400);
+   if(!body||typeof body!=='object'||Array.isArray(body)||Object.keys(body).some(k=>k!=='query'&&k!=='reserve')||('reserve'in body&&body.reserve!==reserveConsent)||query.length<5||query.length>280||protectedQuery.test(query))return out({error:'Use só uma pergunta curta e pública, sem dados pessoais ou do projeto.'},400);
    const quota=await f(base+'/rest/v1/rpc/nexus_reserve_search',{method:'POST',headers:{authorization:'Bearer '+service,apikey:service,'content-type':'application/json'},body:JSON.stringify({p_user:user.id})});
    if(!quota.ok)return out({error:'Não foi possível conferir o limite de pesquisa.'},503);
    if(await quota.json()!==true){
@@ -104,7 +106,16 @@ export function searchHandler({base,anon,service,key,enabled=false,now=()=>new D
    if(isMarket)payload.outputSchema=quoteSchema(spClock(started).day);
    else if(isDining)payload.outputSchema=diningSchema;
    else if(shopping)payload.outputSchema=offerSchema(shopping);
-   const answer=await f(provider,{method:'POST',headers:{'x-api-key':key,'content-type':'application/json'},body:JSON.stringify(payload)});
+   const canUseReserve=reserveActive&&body.reserve===reserveConsent&&!isMarket&&!isDining&&!shopping&&reserveEligible(query);
+   let answer;
+   try{answer=await f(provider,{method:'POST',headers:{'x-api-key':key,'content-type':'application/json'},body:JSON.stringify(payload)});}catch(e){if(!canUseReserve)throw e;}
+   const transient=!answer||answer.status===402||answer.status===429||[500,502,503,504].includes(answer.status);
+   if(canUseReserve&&transient&&!req.signal.aborted){
+    const backup=await tryReserve(f,{key:reserveKey,query,now,validSource,requestSignal:req.signal});
+    if(backup)return out(backup);
+    return out({code:'NEXUS_SEARCH_RESERVE_UNAVAILABLE',error:'Exa e Tavily não retornaram um resultado utilizável. Tente mais tarde.'},502);
+   }
+   if(!answer)return out({error:'A consulta não pôde ser concluída.'},502);
    if(answer.status===402||answer.status===429)return out({code:'NEXUS_SEARCH_PROVIDER_LIMIT',error:'A busca gratuita do Exa atingiu o limite ou está indisponível agora.'},429);
    if(!answer.ok)return out({error:'O buscador não conseguiu responder agora.'},502);
    const data=await answer.json(),seen=new Set(),sources=[];
