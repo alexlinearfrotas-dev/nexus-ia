@@ -48,6 +48,11 @@ const {chromium,devices}=require('playwright'),fs=require('node:fs'),assert=requ
  assert.equal((await (await marketHandler(rq(marketText))).json()).market.variation,null);
  marketOutput={content:closing,grounding:[...ground(['quoteDate','points','state','dayChangePercent']),...ground(['sessionContext'],other)]};
  assert.equal((await (await marketHandler(rq(marketText))).json()).market.context,undefined);
+ marketOutput.content={...closing,contextDate:'2026-12-11'};
+ marketOutput.grounding.push(...ground(['contextDate'],other));
+ assert.equal((await (await marketHandler(rq(marketText))).json()).market.context,context);
+ marketOutput.content.contextDate='2026-12-10';
+ assert.equal((await (await marketHandler(rq(marketText))).json()).market.context,undefined);
  marketOutput=fixture({...closing,sessionContext:'As ações de um banco caíram 4,50% neste pregão.'});
  assert.equal((await (await marketHandler(rq(marketText))).json()).market.context,undefined);
  marketOutput=fixture({...closing,quoteDate:'2026-12-07'});
@@ -131,6 +136,16 @@ const {chromium,devices}=require('playwright'),fs=require('node:fs'),assert=requ
   await p.locator('#askAI').click();await p.getByText(payload.answer).waitFor();
   assert.deepEqual(posts.at(-1),{query:'Onde está mais barato comprar fogão hoje?'});
   assert.equal(await p.locator('.web-market-card').count(),0);
+  priced=true;staleQuote=false;
+  await p.locator('#message').fill('Como está a bolsa de valores hj');await p.locator('#askAI').click();
+  await p.getByRole('region',{name:'Dados do Ibovespa'}).waitFor();
+  await p.locator('#message').fill('E por que caiu?');await p.locator('#webPlanned').waitFor();await p.locator('#askAI').click();
+  await p.getByText('Consulta: E por que caiu?',{exact:true}).waitFor();
+  assert.match(posts.at(-1).query,/Ibovespa da B3.*11 de dezembro de 2026/);
+  await p.getByText(context,{exact:true}).waitFor();
+  assert.equal(await p.locator('.web-market-card').count(),0);
+  await p.locator('#newTop').click();await p.locator('#message').fill('E por que caiu?');
+  assert.equal(await p.locator('#webPlanned').isVisible(),false);
   assert.deepEqual(errors,[]);
  }finally{await browser.close()}
  console.log('OK: flag, sessão, origem, privacidade, cota, sem retry, fontes HTTPS, consentimento, auto e bypass no Android simulado.');
