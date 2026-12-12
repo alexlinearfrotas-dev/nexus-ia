@@ -5,6 +5,7 @@ const fields={
  points:'Total do Ibovespa dessa cotação, em número decimal JSON sem separador de milhar.',
  state:'Use somente close para fechamento desse pregão ou intraday para cotação durante o pregão. Menção ao fechamento anterior não transforma uma cotação intradiária em fechamento.',
  marketTime:'Somente se intraday: hora observada da cotação em São Paulo, HH:MM. Não use a hora de publicação.',
+ sessionContext:'Até duas frases curtas em português brasileiro sobre os fatores que fontes de mercado relacionaram ao movimento do Ibovespa nesse pregão. Sem números, datas, links, conselhos de investimento ou fatos de outro pregão. Cite a página que também sustenta a cotação. Não invente explicação para preencher.',
  dayChangePercent:'Somente variação percentual do dia da mesma cotação com sinal, em número decimal JSON. Nunca use variação semanal, mensal, anual ou de outro horário.',
 };
 export function quoteSchema(day){
@@ -35,5 +36,8 @@ export function marketRecord(output, clock, sourceUrls){
  if(!common.length)return null;
  const changeEvidence=supports('dayChangePercent');
  const variation=Number.isFinite(dayChangePercent)&&Math.abs(dayChangePercent)<=100&&common.some(url=>changeEvidence.has(url))?dayChangePercent:null;
- return {quoteDate,points,state,marketTime:state==='intraday'?marketTime:null,variation};
+ const rawContext=typeof rec.sessionContext==='string'?rec.sessionContext.trim().replace(/\s+/gu,' '):'';
+ const contextEvidence=supports('sessionContext');
+ const context=rawContext.length>=25&&rawContext.length<=360&&!/[\p{N}<>@]|(?:https?:|www\.|\.com(?:\b|\.)|\.com\.br)/iu.test(rawContext)&&common.some(url=>contextEvidence.has(url))?rawContext:null;
+ return {quoteDate,points,state,marketTime:state==='intraday'?marketTime:null,variation,...(context?{context}:{})};
 }

@@ -5,7 +5,8 @@ const {chromium,devices}=require('playwright'),fs=require('node:fs'),assert=requ
  const official='https://www.b3.com.br/cotacao', other='https://example.org/semana';
  const ground=(fields,cite=official)=>fields.map(field=>({field,confidence:'high',citations:[{url:cite}]}));
  const fixture=(fields, extras=[])=>({content:fields,grounding:[...ground(Object.keys(fields)),...extras]});
- const closing={quoteDate:'2026-12-11',points:143250.4,state:'close',dayChangePercent:-.84};
+ const context='As fontes associaram o recuo à queda do petróleo e à cautela com decisões sobre juros.';
+ const closing={quoteDate:'2026-12-11',points:143250.4,state:'close',dayChangePercent:-.84,sessionContext:context};
  const marketText='Como está a bolsa de valores hj?';
  const base='https://supabase.example',json=(body,status=200)=>Response.json(body,{status}),now=()=>new Date('2026-12-12T02:10:00Z');
  const id='d4a22329-e5d6-4bb6-8b3a-2f35f5b37b9a';
@@ -38,13 +39,17 @@ const {chromium,devices}=require('playwright'),fs=require('node:fs'),assert=requ
  const authenticated=await marketHandler(new Request('https://test.example/search',{method:'GET',headers:head}));
  assert.deepEqual(await authenticated.json(),{enabled:true});
  const marketReply=await (await marketHandler(rq(marketText))).json();
- assert.deepEqual(marketReply.market,{quoteDate:'2026-12-11',points:143250.4,state:'close',marketTime:null,variation:-.84});
+ assert.deepEqual(marketReply.market,{quoteDate:'2026-12-11',points:143250.4,state:'close',marketTime:null,variation:-.84,context});
  assert.equal(marketReply.answer,'');
  const sentMarket=JSON.parse(calls.at(-1)[1].body);
  assert.equal(sentMarket.outputSchema.type,'object');assert.match(sentMarket.outputSchema.description,/2026-12-12/);
  assert.equal(sentMarket.type,'auto');assert.deepEqual(sentMarket.contents,{highlights:true});
  marketOutput={content:{...closing,dayChangePercent:.52},grounding:[...ground(['quoteDate','points','state']),...ground(['dayChangePercent'],other)]};
  assert.equal((await (await marketHandler(rq(marketText))).json()).market.variation,null);
+ marketOutput={content:closing,grounding:[...ground(['quoteDate','points','state','dayChangePercent']),...ground(['sessionContext'],other)]};
+ assert.equal((await (await marketHandler(rq(marketText))).json()).market.context,undefined);
+ marketOutput=fixture({...closing,sessionContext:'As ações de um banco caíram 4,50% neste pregão.'});
+ assert.equal((await (await marketHandler(rq(marketText))).json()).market.context,undefined);
  marketOutput=fixture({...closing,quoteDate:'2026-12-07'});
  assert.equal((await (await marketHandler(rq(marketText))).json()).market,null);
  marketOutput=fixture({...closing,quoteDate:'2026-12-12'});
@@ -95,6 +100,9 @@ const {chromium,devices}=require('playwright'),fs=require('node:fs'),assert=requ
   assert.match(await p.locator('.web-market-change').textContent(),/Variação no dia: -0,84%/);
   assert.match(await p.locator('.web-market-caption').textContent(),/Fechamento/);
   assert.doesNotMatch(await p.locator('.web-result').textContent(),/0,52%/);
+  await p.getByText('Último fechamento do Ibovespa encontrado em queda.',{exact:true}).waitFor();
+  await p.getByRole('heading',{name:'O que influenciou o pregão'}).waitFor();
+  await p.getByText(context,{exact:true}).waitFor();
   assert.match(await p.locator('.web-market-card .muted').textContent(),/11 de dez/);
   priced=false;
 
