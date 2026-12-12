@@ -89,7 +89,7 @@ const {chromium,devices}=require('playwright'),fs=require('node:fs'),assert=requ
   await p.locator('#email').fill('teste@example.invalid');await p.locator('#pass').fill('ficticia-321ok');await p.locator('#authSubmit').click();
   await p.waitForFunction(()=>!document.querySelector('#plus').disabled&&document.querySelector('#private').hidden===false);
   priced=true;
-  await p.locator('#message').fill('Como está a bolsa de valores hj?');await p.locator('#webPlanned').waitFor();
+  await p.locator('#message').fill('Como está a bolsa de valores hoje');await p.locator('#webPlanned').waitFor();
   await p.locator('#askAI').click();await p.getByRole('region',{name:'Dados do Ibovespa'}).waitFor();
   assert.match(await p.locator('.web-market-points').textContent(),/143.250,4 pontos/);
   assert.match(await p.locator('.web-market-change').textContent(),/Variação no dia: -0,84%/);
@@ -115,8 +115,9 @@ const {chromium,devices}=require('playwright'),fs=require('node:fs'),assert=requ
   await assertNormal('Escreva um texto sobre as notícias de hoje?');
   await assertNormal('Qual a notícia de hoje para contato@example.com?');
   await assertNormal('Qual o placar de hoje?',true);
-  priced=true;staleQuote=true;await p.locator('#message').fill('Como está a bolsa hoje?');await p.locator('#askAI').click();
+  priced=true;staleQuote=true;await p.locator('#message').fill('Quero saber como está a bolsa hoje');await p.locator('#webPlanned').waitFor();await p.locator('#askAI').click();
   await p.getByText(/Não encontrei uma cotação recente/).waitFor();assert.equal(await p.locator('.web-market-card').count(),0);
+  assert.match(posts.at(-1).query,/Ibovespa da B3 hoje/);
   priced=false;
   await p.locator('#message').fill('Onde está mais barato comprar fogão hj?');await p.locator('#webPlanned').waitFor();
   await p.locator('#askAI').click();await p.getByText(payload.answer).waitFor();
