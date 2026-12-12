@@ -28,6 +28,7 @@ const {chromium,devices}=require('playwright'),fs=require('node:fs'),assert=requ
  assert.equal(calls.at(-1)[1].headers.authorization,'Bearer fake-key');assert.equal(calls.at(-2)[1].headers.authorization,'Bearer fake-service');
  const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||'/tmp/preview-chromium',args:['--no-sandbox']});
  try{
+  let priced=false,staleQuote=false;
   const p=await browser.newPage({...devices['Pixel 7'],viewport:{width:360,height:720},serviceWorkers:'block'}), posts=[], ordinary=[], errors=[];
   p.on('dialog',d=>d.accept());p.on('pageerror',e=>errors.push(e.message));
   await p.route('**/*',r=>{
@@ -39,7 +40,7 @@ const {chromium,devices}=require('playwright'),fs=require('node:fs'),assert=requ
    const j=(a)=>r.fulfill({status:200,headers,json:a});
    if(u.pathname==='/functions/v1/nexus-search'){
     if(r.request().method()==='GET')return j({enabled:true});
-    posts.push(r.request().postDataJSON());return j(payload);
+    posts.push(r.request().postDataJSON());return j(priced?{...payload,answer:staleQuote?'O Ibovespa fechou em 143.250,40 pontos, em queda de 0,84%.':'Em 11/12/2026, o Ibovespa fechou em 143.250,40 pontos, em queda de 0,84%.\nO próximo pregão será em 14/12/2026.'}:payload);
    }
    if(u.pathname.endsWith('/nexus-chat')){
     const data=r.request().postDataJSON();
@@ -53,8 +54,14 @@ const {chromium,devices}=require('playwright'),fs=require('node:fs'),assert=requ
   await p.goto('https://nexus.test/conta.html');
   await p.locator('#email').fill('teste@example.invalid');await p.locator('#pass').fill('ficticia-321ok');await p.locator('#authSubmit').click();
   await p.waitForFunction(()=>!document.querySelector('#plus').disabled&&document.querySelector('#private').hidden===false);
+  priced=true;
   await p.locator('#message').fill('Como está a bolsa de valores hj?');await p.locator('#webPlanned').waitFor();
-  await p.locator('#askAI').click();await p.getByText(payload.answer,{exact:true}).waitFor();
+  await p.locator('#askAI').click();await p.getByRole('region',{name:'Dados do Ibovespa'}).waitFor();
+  assert.match(await p.locator('.web-market-points').textContent(),/143.250,4 pontos/);
+  assert.match(await p.locator('.web-market-change').textContent(),/-0,84%/);
+  assert.match(await p.locator('.web-market-card .muted').textContent(),/11 de dez/);
+  priced=false;
+
   assert.equal(posts.length,1);assert.match(posts[0].query,/Ibovespa da B3 hoje.*último fechamento com data/);
   assert.equal(await p.locator('.web-result a').count(),0);assert.equal(ordinary.length,0);
   await p.locator('#plus').click();
@@ -72,6 +79,8 @@ const {chromium,devices}=require('playwright'),fs=require('node:fs'),assert=requ
   await assertNormal('Escreva um texto sobre as notícias de hoje?');
   await assertNormal('Qual a notícia de hoje para contato@example.com?');
   await assertNormal('Qual o placar de hoje?',true);
+  priced=true;staleQuote=true;await p.locator('#message').fill('Como está a bolsa hoje?');await p.locator('#askAI').click();
+  await p.getByText(/Não encontrei uma cotação recente/).waitFor();assert.equal(await p.locator('.web-market-card').count(),0);
   assert.deepEqual(errors,[]);
  }finally{await browser.close()}
  console.log('OK: flag, sessão, origem, privacidade, cota, sem retry, fontes HTTPS, consentimento, auto e bypass no Android simulado.');

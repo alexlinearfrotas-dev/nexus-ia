@@ -1,11 +1,11 @@
 const {chromium,devices}=require('playwright'),assert=require('node:assert/strict'),fs=require('node:fs');
 const html=fs.readFileSync('conta.html','utf8');
 assert.ok(html.includes('<meta name="nexus-release" content="'+JSON.parse(fs.readFileSync('nexus-version.json','utf8')).version+'">'));
-const upgraded=html.replace('name="nexus-release" content="4.27"','name="nexus-release" content="4.28"');
+const upgraded=html.replace('name="nexus-release" content="4.28"','name="nexus-release" content="4.29"');
 (async()=>{
 const b=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||'/tmp/preview-chromium',args:['--no-sandbox']});
 try {
- const newPage=async({hold=false,stale=false,version='4.28'}={})=>{
+ const newPage=async({hold=false,stale=false,version='4.29'}={})=>{
   const p=await b.newPage({...devices['Pixel 7'],viewport:{width:360,height:710},serviceWorkers:'block'});
   let open;const waiter=new Promise(r=>open=r);const results=[];
   p.on('pageerror',e=>results.push(e.message));
@@ -13,7 +13,7 @@ try {
    const u=new URL(route.request().url());
    if(u.hostname==='nexus.test'){
     if(u.pathname==='/nexus-version.json'){if(hold)await waiter;return route.fulfill({json:{version}})}
-    if(u.pathname==='/conta.html')return route.fulfill({contentType:'text/html; charset=utf-8',body:u.searchParams.get('v')==='4.28'&&!stale?upgraded:html});
+    if(u.pathname==='/conta.html')return route.fulfill({contentType:'text/html; charset=utf-8',body:u.searchParams.get('v')==='4.29'&&!stale?upgraded:html});
     return route.fulfill({status:404,body:''});
    }
    if(!u.hostname.endsWith('.supabase.co'))return route.abort();
@@ -26,8 +26,8 @@ try {
  };
  const url='https://nexus.test/conta.html';
  const clean=await newPage();
- await clean.p.goto(url);await clean.p.waitForURL(/v=4\.28/);
- assert.equal(await clean.p.locator('meta[name="nexus-release"]').getAttribute('content'),'4.28');assert.deepEqual(clean.results,[]);
+ await clean.p.goto(url);await clean.p.waitForURL(/v=4\.29/);
+ assert.equal(await clean.p.locator('meta[name="nexus-release"]').getAttribute('content'),'4.29');assert.deepEqual(clean.results,[]);
  await clean.p.close();
 
  const typing=await newPage({hold:true});
@@ -36,7 +36,7 @@ try {
  await typing.p.locator('#nexusReleaseApply').click();
  assert.match(await typing.p.locator('#nexusReleaseText').textContent(),/Guarde/);assert.equal(typing.p.url(),url);
  assert.equal(await typing.p.locator('#pass').inputValue(),'rascunho-ficticio');
- await typing.p.locator('#email').fill('');await typing.p.locator('#pass').fill('');await typing.p.locator('#nexusReleaseApply').click();await typing.p.waitForURL(/v=4\.28/);
+ await typing.p.locator('#email').fill('');await typing.p.locator('#pass').fill('');await typing.p.locator('#nexusReleaseApply').click();await typing.p.waitForURL(/v=4\.29/);
  assert.deepEqual(typing.results,[]);await typing.p.close();
 
  const draft=await newPage({hold:true});
