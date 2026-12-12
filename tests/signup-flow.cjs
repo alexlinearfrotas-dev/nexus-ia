@@ -1,0 +1,52 @@
+const { chromium, devices } = require('playwright');
+const fs=require('node:fs'), assert=require('node:assert/strict');
+(async()=>{
+ const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||'/tmp/preview-chromium',args:['--no-sandbox']});
+ try {
+  const p=await browser.newPage({...devices['Pixel 7'], viewport:{width:360,height:720}, serviceWorkers:'block'});
+  const called=[], errors=[];
+  let rejected=false;
+  p.on('pageerror',e=>errors.push(e.message));
+  await p.route('**/*',r=>{
+   const u=new URL(r.request().url());
+   if(u.hostname==='nexus.test'&&u.pathname==='/conta.html')return r.fulfill({contentType:'text/html',body:fs.readFileSync('conta.html','utf8')});
+   if(!u.hostname.endsWith('.supabase.co'))return r.abort();
+   const headers={'access-control-allow-origin':'*','access-control-allow-headers':'apikey,content-type,authorization','access-control-allow-methods':'POST,OPTIONS'};
+   if(r.request().method()==='OPTIONS')return r.fulfill({status:204,headers});
+   if(u.pathname!=='/auth/v1/signup')throw Error('Unexpected auth request: '+u.pathname);
+   called.push({path:u.pathname,redirect:u.searchParams.get('redirect_to'),email:r.request().postDataJSON().email});
+   return r.fulfill({status:rejected?403:200,headers,json:rejected?{error_code:'email_address_not_authorized'}:{id:'mock-user'}});
+  });
+  const url='http://nexus.test/conta.html';
+  await p.goto(url);
+  await p.locator('#signup').click();
+  await p.getByRole('heading',{name:'Criar sua conta'}).waitFor();
+  assert.equal(await p.locator('#authRemember').isVisible(),false);
+  await p.locator('#email').fill('teste@example.invalid');
+  await p.locator('#pass').pressSequentially('curta');
+  await p.locator('#authSubmit').click();
+  assert.equal(called.length,0);
+  assert.equal(await p.locator('#pass').evaluate(e=>e.validity.tooShort),true);
+  await p.locator('#pass').fill('ficticia-321ok');
+  await p.locator('#pass').press('Enter');
+  await p.getByRole('heading',{name:'Confirme seu e-mail'}).waitFor();
+  assert.equal(await p.locator('#login').isVisible(),false);
+  assert.equal(await p.locator('#pass').inputValue(),'');
+  assert.deepEqual(called,[{path:'/auth/v1/signup',redirect:'https://alexlinearfrotas-dev.github.io/nexus-ia/conta.html',email:'teste@example.invalid'}]);
+  await p.locator('#authBackFromMail').click();
+  assert.equal(await p.locator('#authSubmit').innerText(),'Entrar');
+  await p.goto(url+'?modo=cadastro');
+  await p.getByRole('heading',{name:'Criar sua conta'}).waitFor();
+  rejected=true;
+  await p.locator('#email').fill('teste@example.invalid');
+  await p.locator('#pass').fill('ficticia-321ok');
+  await p.locator('#authSubmit').click();
+  await p.locator('#status').getByText('A conta não foi liberada.',{exact:false}).waitFor();
+  assert.equal(await p.locator('#authCheckMail').isVisible(),false);
+  assert.equal(await p.locator('#private').isVisible(),false);
+  await p.goto(url+'#error=access_denied&error_code=otp_expired');
+  await p.locator('#status').getByText('não foi aceito ou expirou',{exact:false}).waitFor();
+  assert.equal(new URL(p.url()).hash,'');assert.deepEqual(errors,[]);
+  console.log('OK: cadastro separado, Enter chama signup, validação, aviso de confirmação, recusa e link expirado.');
+ }finally{await browser.close()}
+})().catch(e=>{console.error(e);process.exitCode=1});
