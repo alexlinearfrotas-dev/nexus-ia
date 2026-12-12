@@ -1,0 +1,62 @@
+const origin='https://alexlinearfrotas-dev.github.io';
+const provider='https://api.tavily.com/search';
+const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const protectedQuery=/(?:@|https?:|www\.|\n|\b(?:cpf|cnpj|rg|pix|senha|token|api key|contrato|orçamento|proposta|telefone|whatsapp|cliente|meu|minha|nosso|nossa)\b|(?:\D|^)(?:\d[\s().+-]*){8,}(?:\D|$))/iu;
+const clip=(s,n)=>typeof s==='string'?s.trim().slice(0,n):'';
+const summary=s=>clip(clip(s,2400).replace(/\[([^\]\n]+)\]\(https?:\/\/[^\s)]+\)/gi,'$1').replace(/(?:https?:\/\/|www\.)[^\s<>()]+/gi,''),1800);
+function validSource(raw){
+ try{
+  const u=new URL(raw?.url);
+  if(u.protocol!=='https:'||u.username||u.password||u.port||u.hostname.length<5||!u.hostname.includes('.')||/^(\d|localhost\b)|\.(local|localhost|internal|test|invalid|onion)$/i.test(u.hostname)||u.href.length>2048)return null;
+  u.hash='';const title=clip(raw?.title,160),snippet=clip(raw?.content,380);return title?{url:u.href,title,snippet}:null;
+ }catch{return null}
+}
+async function smallBody(req){
+ const reader=req.body?.getReader();if(!reader)return null;
+ const parts=[];let count=0;
+ try{
+  for(;;){
+   const {done,value}=await reader.read();if(done)break;
+   count+=value.length;if(count>2600){await reader.cancel();return null}
+   parts.push(value);
+  }
+  return JSON.parse(await new Blob(parts).text());
+ }catch{return null}
+}
+export function searchHandler({base,anon,service,key,enabled=false,now=()=>new Date(),fetcher=fetch}){
+ return async req=>{
+  const c={'access-control-allow-origin':origin,'access-control-allow-headers':'authorization,apikey,content-type','access-control-allow-methods':'GET,POST,OPTIONS','vary':'Origin','cache-control':'no-store','x-content-type-options':'nosniff'};
+  const out=(data,status=200)=>Response.json(data,{status,headers:c});
+  if(req.headers.has('origin')&&req.headers.get('origin')!==origin)return out({error:'Origem não autorizada.'},403);
+  if(req.method==='OPTIONS')return new Response(null,{status:204,headers:c});
+  if(!['GET','POST'].includes(req.method))return out({error:'Método inválido.'},405);
+  const auth=req.headers.get('authorization')||'';
+  if(!/^Bearer \S+$/.test(auth))return out({error:'Entre na sua conta.'},401);
+  if(!base||!anon||!service||!enabled||!key)return req.method==='GET'?out({enabled:false}):out({error:'Pesquisa na web ainda não está disponível.'},503);
+  try{
+   const f=(url,opts={})=>fetcher(url,{redirect:'error',cache:'no-store',signal:AbortSignal.timeout(13000),...opts});
+   const id=await f(base+'/auth/v1/user',{headers:{apikey:anon,authorization:auth}});
+   if(!id.ok)return out({error:'Sessão inválida.'},401);
+   const user=await id.json();
+   if(!uuid.test(user?.id)||!user.email_confirmed_at||user.is_anonymous)return out({error:'Confirme sua conta.'},403);
+   if(req.method==='GET')return out({enabled:true});
+   const body=await smallBody(req);const query=typeof body?.query==='string'?body.query.trim():'';
+   if(!body||Array.isArray(body)||Object.keys(body).length!==1||query.length<5||query.length>280||protectedQuery.test(query))return out({error:'Use só uma pergunta curta e pública, sem dados pessoais ou do projeto.'},400);
+   const quota=await f(base+'/rest/v1/rpc/nexus_reserve_search',{method:'POST',headers:{authorization:'Bearer '+service,apikey:service,'content-type':'application/json'},body:JSON.stringify({p_user:user.id})});
+   if(!quota.ok)return out({error:'Não foi possível conferir o limite de pesquisa.'},503);
+   if(await quota.json()!==true)return out({error:'O limite do piloto de pesquisa foi atingido. Tente mais tarde.'},429);
+   const news=/(?:\bnot[ií]cia|\bmanchete)/iu.test(query);
+   const payload={query,search_depth:'basic',max_results:5,topic:news?'news':'general',include_answer:'basic',include_raw_content:false,include_images:false,auto_parameters:false};
+   if(news)payload.time_range='week';else payload.country='brazil';
+   const answer=await f(provider,{method:'POST',headers:{authorization:'Bearer '+key,'content-type':'application/json'},body:JSON.stringify(payload)});
+   if(!answer.ok)return out({error:'O buscador não conseguiu responder agora.'},502);
+   const data=await answer.json(),seen=new Set(),sources=[];
+   for(const val of Array.isArray(data.results)?data.results.slice(0,10):[]){
+    const v=validSource(val);if(v&&!seen.has(v.url)){sources.push(v);seen.add(v.url);}
+    if(sources.length===5)break;
+   }
+   if(!sources.length)return out({error:'Não encontrei fontes para confirmar a resposta. Tente outra pergunta.'},404);
+   return out({answer:summary(data.answer),sourceCount:sources.length,checkedAt:now().toISOString(),provider:'Tavily'});
+  }catch{return out({error:'A consulta não pôde ser concluída. Nenhuma nova tentativa foi feita automaticamente.'},502)}
+ };
+}
