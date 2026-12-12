@@ -182,6 +182,7 @@ const {chromium,devices}=require('playwright'),fs=require('node:fs'),assert=requ
   await p.context().setGeolocation({latitude:-23.5505,longitude:-46.6333,accuracy:30});
   await intro.getByRole('button',{name:'Ativar localização'}).click();
   await p.locator('#chatStatus').getByText('Localização ativada para buscas na região.',{exact:true}).waitFor();
+  await p.waitForFunction(()=>document.querySelector('#chatStatus').textContent==='',{},{timeout:5000});
   assert.equal(meshReads,0);
   await p.locator('#message').fill('Tô com fome');await p.locator('#askAI').click();await p.waitForFunction(()=>!document.querySelector('#message').disabled);
   await p.locator('#message').fill('Quero pedir na região o que tem de referência');
