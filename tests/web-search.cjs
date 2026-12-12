@@ -1,7 +1,7 @@
 const {chromium,devices}=require('playwright'),fs=require('node:fs'),assert=require('node:assert/strict');
 (async()=>{
  const {searchHandler}=await import('../supabase/functions/nexus-search/handler.mjs');
- let calls=[],grant=true,upstream=true,marketOutput=null,fixtureVisual=null;
+ let calls=[],grant=true,upstream=true,marketOutput=null,fixtureVisual=null,offerFixture=null;
  const official='https://www.b3.com.br/cotacao', other='https://example.org/semana';
  const placePage='https://bistrodeteste.example.com/unidade', placeVisual='https://bistrodeteste.example.com/fachada.png';
  const ground=(fields,cite=official)=>fields.map(field=>({field,confidence:'high',citations:[{url:cite}]}));
@@ -16,6 +16,7 @@ const {chromium,devices}=require('playwright'),fs=require('node:fs'),assert=requ
   calls.push([url,o]);
   if(url===base+'/auth/v1/user')return json({id,email_confirmed_at:now().toISOString()});
   if(url===base+'/rest/v1/rpc/nexus_reserve_search')return json(grant);
+  if(url==='https://api.exa.ai/search'&&offerFixture)return json(offerFixture);
   if(url==='https://api.exa.ai/search'&&marketOutput)return json({output:marketOutput,results:[{title:'B3',url:official},{title:'Resumo da semana',url:other},{title:'Bistrô de teste - unidade',url:placePage,image:fixtureVisual??placeVisual}]});
   if(url==='https://api.exa.ai/search')return upstream?json({output:{content:payload.answer+' https://www.gov.br/exemplo'},results:[{title:'Ato oficial',url:'https://www.gov.br/exemplo',content:'Trecho de teste'},{title:'Inseguro',url:'javascript:alert(1)'},{title:'IP',url:'https://127.0.0.1/foo'}]}):json({},502);
   throw Error('Unexpected outbound '+url);
@@ -82,6 +83,31 @@ const {chromium,devices}=require('playwright'),fs=require('node:fs'),assert=requ
  fixtureVisual=null;
  assert.equal((await (await marketHandler(rq('Onde encontrar barbearias e salões de cabelo em São Paulo?'))).json()).places?.length,1);
  marketOutput=null;
+ const a='https://www.magazineluiza.com.br/produto/a',b='https://www.casasbahia.com.br/produto/b',c='https://www.fastshop.com.br/produto/c';
+ const tvQuery='Onde comprar TV de 50 polegadas mais barata hoje?';
+ offerFixture={output:{content:{modelOne:'50NEXUS50',priceOne:2199,modelTwo:'50NEXUS50',priceTwo:1999,modelThree:'50OUTRO40',priceThree:1550},grounding:[
+  ...ground(['modelOne','priceOne'],a),...ground(['modelTwo','priceTwo'],b),...ground(['modelThree','priceThree'],c)]},results:[
+  {url:a,title:'TV 50 polegadas 50NEXUS50',highlights:['Preço: R$ 2.199,00']},
+  {url:b,title:'Smart TV 50 polegadas 50NEXUS50',highlights:['Por R$ 1.999,00 à vista']},
+  {url:c,title:'Smart TV 50 polegadas 50OUTRO40',highlights:['R$ 1.550,00']},
+ ]};
+ const beforeSearch=calls.length, previewOffer=await (await enabled(rq(tvQuery))).json();
+ assert.deepEqual(previewOffer.offers,[{model:'50NEXUS50',store:'Casas Bahia',price:1999},{model:'50NEXUS50',store:'Magalu',price:2199}]);
+ assert.equal(calls.slice(beforeSearch).filter(x=>x[0]==='https://api.exa.ai/search').length,1);
+ assert.equal(JSON.parse(calls.at(-1)[1].body).outputSchema.type,'object');
+ assert.doesNotMatch(previewOffer.answer,/https?:|1.550/);
+ offerFixture.results[1].highlights=['Por 10x de R$ 1.999,00'];
+ assert.equal((await (await enabled(rq(tvQuery))).json()).offers.some(o=>o.store==='Casas Bahia'),false);
+ offerFixture.results[1].highlights=['Por R$ 1.999,00'];offerFixture.output.grounding[3].citations=[{url:a}];
+ assert.equal((await (await enabled(rq(tvQuery))).json()).offers.some(o=>o.store==='Casas Bahia'),false);
+ assert.deepEqual((await (await enabled(rq('Qual preço de TV 55 polegadas hoje?'))).json()).offers,[]);
+ offerFixture={output:{content:{modelOne:'CFO4N',priceOne:999,modelTwo:'CFO4N',priceTwo:1199},grounding:[...ground(['modelOne','priceOne'],a),...ground(['modelTwo','priceTwo'],b)]},results:[
+  {url:a,title:'Fogão Consul CFO4N 4 bocas 127V',highlights:['Por R$ 999,00']},
+  {url:b,title:'Fogão Consul CFO4N 4 bocas 220V',highlights:['Por R$ 1.199,00']},
+ ]};
+ const stove=await (await enabled(rq('Onde comprar fogão de 4 bocas mais barato?'))).json();
+ assert.deepEqual(stove.offers,[{model:'CFO4N',price:999,store:'Magalu',variant:'127V'}]);
+ offerFixture=null;
  const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||'/tmp/preview-chromium',args:['--no-sandbox']});
  try{
   let priced=false,staleQuote=false,meshReads=0;
@@ -97,7 +123,7 @@ const {chromium,devices}=require('playwright'),fs=require('node:fs'),assert=requ
    const j=(a)=>r.fulfill({status:200,headers,json:a});
    if(u.pathname==='/functions/v1/nexus-search'){
     if(r.request().method()==='GET')return j({enabled:true});
-    posts.push(r.request().postDataJSON());if(/^Onde (comer|encontrar) .*/i.test(posts.at(-1).query))return j(diningReply);return j(priced?{...marketReply,answer:staleQuote?'O Ibovespa fechou em 143.250,40 pontos, em queda de 0,84%.':'Alta semanal de 0,52%.',market:staleQuote?null:marketReply.market}:payload);
+    posts.push(r.request().postDataJSON());if(/^Onde comprar TV de 50 polegadas/.test(posts.at(-1).query))return j(previewOffer);if(/^Onde (comer|encontrar) .*/i.test(posts.at(-1).query))return j(diningReply);return j(priced?{...marketReply,answer:staleQuote?'O Ibovespa fechou em 143.250,40 pontos, em queda de 0,84%.':'Alta semanal de 0,52%.',market:staleQuote?null:marketReply.market}:payload);
    }
    if(u.pathname.endsWith('/nexus-chat')){
     const data=r.request().postDataJSON();
@@ -228,6 +254,12 @@ const {chromium,devices}=require('playwright'),fs=require('node:fs'),assert=requ
   assert.equal(await p.locator('#message').inputValue(),'50 polegadas');
   await p.locator('#askAI').click();await p.getByText('Consulta: 50 polegadas',{exact:true}).waitFor();
   assert.match(posts.at(-1).query,/Onde comprar TV de 50 polegadas.*frete ou estoque/);
+  await p.getByRole('heading',{name:'Preços encontrados'}).waitFor();
+  assert.deepEqual(await p.locator('.offer-store').allTextContents(),['Casas Bahia','Magalu']);
+  assert.equal(await p.getByText('Menor preço encontrado',{exact:true}).count(),1);
+  assert.match(await p.locator('.offer-list').textContent(),/1.999,00/);
+  assert.equal(await p.locator('.offer-list a').count(),0);
+  assert.equal(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
   assert.equal(ordinary.length,chatBeforeTv);
   assert.deepEqual(errors,[]);
  }finally{await browser.close()}

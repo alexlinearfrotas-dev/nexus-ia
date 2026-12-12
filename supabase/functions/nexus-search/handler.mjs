@@ -1,4 +1,5 @@
 import { isMarketQuery, marketRecord, quoteSchema, spClock } from './market.mjs';
+import { offerCategory, offerSchema, offerCards } from './offers.mjs';
 const origin='https://alexlinearfrotas-dev.github.io';
 const provider='https://api.exa.ai/search';
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -9,7 +10,7 @@ function validSource(raw){
  try{
   const u=new URL(raw?.url);
   if(u.protocol!=='https:'||u.username||u.password||u.port||u.hostname.length<5||!u.hostname.includes('.')||/^(\d|localhost\b)|\.(local|localhost|internal|test|invalid|onion)$/i.test(u.hostname)||u.href.length>2048)return null;
-  u.hash='';const title=clip(raw?.title,160),snippet=clip(raw?.content,380);return title?{url:u.href,title,snippet,image:raw?.image,favicon:raw?.favicon}:null;
+  u.hash='';const title=clip(raw?.title,160),snippet=clip(raw?.content,380);return title?{url:u.href,title,snippet,highlights:Array.isArray(raw?.highlights)?raw.highlights.slice(0,12).map(h=>clip(h,1800)):[],image:raw?.image,favicon:raw?.favicon}:null;
  }catch{return null}
 }
 const diningSlots=['One','Two','Three'];
@@ -85,10 +86,11 @@ export function searchHandler({base,anon,service,key,enabled=false,now=()=>new D
    const quota=await f(base+'/rest/v1/rpc/nexus_reserve_search',{method:'POST',headers:{authorization:'Bearer '+service,apikey:service,'content-type':'application/json'},body:JSON.stringify({p_user:user.id})});
    if(!quota.ok)return out({error:'Não foi possível conferir o limite de pesquisa.'},503);
    if(await quota.json()!==true)return out({error:'O limite do piloto de pesquisa foi atingido. Tente mais tarde.'},429);
-   const isDining=/^onde (?:comer|encontrar (?:barbearias e salões de cabelo|farmácias|supermercados|oficinas mecânicas|pet shops)) em\s+\p{L}/iu.test(query),isMarket=!isDining&&isMarketQuery(query), started=now();
+   const isDining=/^onde (?:comer|encontrar (?:barbearias e salões de cabelo|farmácias|supermercados|oficinas mecânicas|pet shops)) em\s+\p{L}/iu.test(query),isMarket=!isDining&&isMarketQuery(query), shopping=!isDining&&!isMarket?offerCategory(query):'', started=now();
    const payload={query,type:'auto',numResults:5,userLocation:'BR',contents:{highlights:true},outputSchema:{type:'text',description:'Responda em português do Brasil, em até 900 caracteres. Comece pela resposta concreta, sem repetir a pergunta nem escrever ‘com base na pesquisa’. Use frases naturais e até três itens curtos se ajudarem a comparar. Use só os dados das páginas. Em informação atual, diga a data do dado. Em compras, dê modelo exato, loja e preço por opção; compare a mesma variante e diga qual foi a mais barata entre as encontradas. Não invente preço, frete ou estoque. Se faltar informação relevante, diga exatamente o que não confirmou, sem sugerir que a pessoa procure sozinha.'}};
    if(isMarket)payload.outputSchema=quoteSchema(spClock(started).day);
    else if(isDining)payload.outputSchema=diningSchema;
+   else if(shopping)payload.outputSchema=offerSchema(shopping);
    const answer=await f(provider,{method:'POST',headers:{'x-api-key':key,'content-type':'application/json'},body:JSON.stringify(payload)});
    if(answer.status===402||answer.status===429)return out({error:'A busca gratuita está indisponível ou chegou ao limite. Nenhuma busca alternativa foi feita.'},429);
    if(!answer.ok)return out({error:'O buscador não conseguiu responder agora.'},502);
@@ -100,7 +102,9 @@ export function searchHandler({base,anon,service,key,enabled=false,now=()=>new D
    if(!sources.length)return out({error:'Não encontrei fontes para confirmar a resposta. Tente outra pergunta.'},404);
    const checkedAt=now();
    const market=isMarket?marketRecord(data.output,checkedAt,sources.map(s=>s.url)):null;
-   return out({answer:isMarket||isDining?'':summary(data.output?.content),...(isDining?{places:diningCards(data.output,sources)}:{}),sourceCount:sources.length,checkedAt:checkedAt.toISOString(),provider:'Exa',...(isMarket?{market}:{})});
+   const offers=shopping?offerCards(data.output,sources,query,shopping):null;
+   const shopText=offers?.length?offers.map(o=>o.model+(o.variant?' ('+o.variant+')':'')+' · '+o.store+' · '+new Intl.NumberFormat('pt-BR',{style:'currency',currency:'BRL'}).format(o.price)).join(' | ')+'. Frete e estoque não confirmados.':'Não consegui confirmar um preço anunciado para o modelo exato nesta busca.';
+   return out({answer:isMarket||isDining?'':shopping?shopText:summary(data.output?.content),...(shopping?{offers}:{}),...(isDining?{places:diningCards(data.output,sources)}:{}),sourceCount:sources.length,checkedAt:checkedAt.toISOString(),provider:'Exa',...(isMarket?{market}:{})});
   }catch{return out({error:'A consulta não pôde ser concluída. Nenhuma nova tentativa foi feita automaticamente.'},502)}
  };
 }
