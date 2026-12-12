@@ -1,8 +1,8 @@
 /* Cache somente recursos públicos estáticos; nunca contas ou API. */
-const CACHE='nexus-public-v4';
+const CACHE='nexus-public-v5';
 const INBOX='nexus-share-inbox-v1';
 const SHARE_PATH=new URL('./share-inbox',self.registration.scope).href;
-const assets=['./','./index.html','./manifest.webmanifest','./icon.svg','./icons/nexus-192.png','./icons/nexus-512.png','./icons/nexus-maskable-512.png'];
+const assets=['./manifest.webmanifest','./icon.svg','./icons/nexus-192.png','./icons/nexus-512.png','./icons/nexus-maskable-512.png'];
 const allowed=new Set(assets.map(p=>new URL(p,self.registration.scope).href));
 self.addEventListener('install',event=>event.waitUntil(caches.open(CACHE).then(c=>c.addAll(assets)).then(()=>self.skipWaiting())));
 self.addEventListener('activate',event=>event.waitUntil((async()=>{for(const key of await caches.keys())if(key.startsWith('nexus-public-')&&key!==CACHE)await caches.delete(key);await cleanupInbox();await self.clients.claim()})()));
