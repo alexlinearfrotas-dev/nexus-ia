@@ -73,6 +73,7 @@ const {chromium,devices}=require('playwright'),fs=require('node:fs'),assert=requ
  const diningReply=await (await marketHandler(rq('Onde comer em São Paulo?'))).json();
  assert.deepEqual(diningReply.places,[{name:'Bistrô de teste',address:'Rua Exemplo, 12, São Paulo'}]);
  assert.equal(diningReply.answer,'');
+ assert.equal((await (await marketHandler(rq('Onde encontrar barbearias e salões de cabelo em São Paulo?'))).json()).places?.length,1);
  marketOutput=null;
  const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||'/tmp/preview-chromium',args:['--no-sandbox']});
  try{
@@ -89,7 +90,7 @@ const {chromium,devices}=require('playwright'),fs=require('node:fs'),assert=requ
    const j=(a)=>r.fulfill({status:200,headers,json:a});
    if(u.pathname==='/functions/v1/nexus-search'){
     if(r.request().method()==='GET')return j({enabled:true});
-    posts.push(r.request().postDataJSON());if(/^Onde comer em /i.test(posts.at(-1).query))return j(diningReply);return j(priced?{...marketReply,answer:staleQuote?'O Ibovespa fechou em 143.250,40 pontos, em queda de 0,84%.':'Alta semanal de 0,52%.',market:staleQuote?null:marketReply.market}:payload);
+    posts.push(r.request().postDataJSON());if(/^Onde (comer|encontrar) .*/i.test(posts.at(-1).query))return j(diningReply);return j(priced?{...marketReply,answer:staleQuote?'O Ibovespa fechou em 143.250,40 pontos, em queda de 0,84%.':'Alta semanal de 0,52%.',market:staleQuote?null:marketReply.market}:payload);
    }
    if(u.pathname.endsWith('/nexus-chat')){
     const data=r.request().postDataJSON();
@@ -195,6 +196,11 @@ const {chromium,devices}=require('playwright'),fs=require('node:fs'),assert=requ
   await p.getByText('Bistrô de teste',{exact:true}).waitFor();
   assert.match(await p.getByRole('link',{name:'Abrir no mapa'}).getAttribute('href'),/^https:\/\/www.google.com\/maps\/search/);
   assert.equal(await p.getByText('Pizzaria sem evidência').count(),0);
+  await p.locator('#message').fill('Onde cortar o cabelo lugares próximos');await p.locator('#askAI').click();
+  await p.getByText('Consulta: Onde cortar o cabelo lugares próximos',{exact:true}).waitFor();
+  assert.match(posts.at(-1).query,/Onde encontrar barbearias e salões de cabelo em São Paulo, SP/);
+  await p.getByRole('heading',{name:'Lugares na região'}).waitFor();
+  assert.doesNotMatch(posts.at(-1).query,/23.5505|46.6333/);
   await p.context().setGeolocation({latitude:40.71,longitude:-74,accuracy:30});
   const beforeOutside=posts.length;
   await p.locator('#message').fill('Onde comer por perto?');await p.locator('#askAI').click();

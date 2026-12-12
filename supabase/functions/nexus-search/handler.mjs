@@ -65,7 +65,7 @@ export function searchHandler({base,anon,service,key,enabled=false,now=()=>new D
    const quota=await f(base+'/rest/v1/rpc/nexus_reserve_search',{method:'POST',headers:{authorization:'Bearer '+service,apikey:service,'content-type':'application/json'},body:JSON.stringify({p_user:user.id})});
    if(!quota.ok)return out({error:'Não foi possível conferir o limite de pesquisa.'},503);
    if(await quota.json()!==true)return out({error:'O limite do piloto de pesquisa foi atingido. Tente mais tarde.'},429);
-   const isDining=/^onde comer em\s+\p{L}/iu.test(query),isMarket=!isDining&&isMarketQuery(query), started=now();
+   const isDining=/^onde (?:comer|encontrar (?:barbearias e salões de cabelo|farmácias|supermercados|oficinas mecânicas|pet shops)) em\s+\p{L}/iu.test(query),isMarket=!isDining&&isMarketQuery(query), started=now();
    const payload={query,type:'auto',numResults:5,userLocation:'BR',contents:{highlights:true},outputSchema:{type:'text',description:'Responda em português do Brasil e use até 900 caracteres. Use apenas as páginas encontradas, sem inventar. Para fatos atuais informe a data do dado, não a data de consulta. Em compras, só compare preços do mesmo modelo e variante (por exemplo voltagem), identifique preço anunciado e diga se frete e estoque não foram confirmados. Não declare o menor preço de toda a internet. Se não encontrar dados suficientes, diga isso.'}};
    if(isMarket)payload.outputSchema=quoteSchema(spClock(started).day);
    else if(isDining)payload.outputSchema=diningSchema;
