@@ -1,3 +1,4 @@
+import { isMarketQuery, marketRecord, quoteSchema, spClock } from './market.mjs';
 const origin='https://alexlinearfrotas-dev.github.io';
 const provider='https://api.exa.ai/search';
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -45,7 +46,9 @@ export function searchHandler({base,anon,service,key,enabled=false,now=()=>new D
    const quota=await f(base+'/rest/v1/rpc/nexus_reserve_search',{method:'POST',headers:{authorization:'Bearer '+service,apikey:service,'content-type':'application/json'},body:JSON.stringify({p_user:user.id})});
    if(!quota.ok)return out({error:'Não foi possível conferir o limite de pesquisa.'},503);
    if(await quota.json()!==true)return out({error:'O limite do piloto de pesquisa foi atingido. Tente mais tarde.'},429);
-   const payload={query,type:'auto',numResults:5,userLocation:'BR',contents:{highlights:true},outputSchema:{type:'text',description:'Responda em português do Brasil e use até 900 caracteres. Use apenas as páginas encontradas, sem inventar. Para fatos atuais informe a data do dado, não a data de consulta. Em cotações do Ibovespa, informe pontos, variação, data e se é fechamento. Em compras, compare modelo e preço anunciado; não invente frete ou estoque. Se não encontrar dados suficientes, diga isso.'}};
+   const isMarket=isMarketQuery(query), started=now();
+   const payload={query,type:'auto',numResults:5,userLocation:'BR',contents:{highlights:true},outputSchema:{type:'text',description:'Responda em português do Brasil e use até 900 caracteres. Use apenas as páginas encontradas, sem inventar. Para fatos atuais informe a data do dado, não a data de consulta. Em compras, só compare preços do mesmo modelo e variante (por exemplo voltagem), identifique preço anunciado e diga se frete e estoque não foram confirmados. Não declare o menor preço de toda a internet. Se não encontrar dados suficientes, diga isso.'}};
+   if(isMarket)payload.outputSchema=quoteSchema(spClock(started).day);
    const answer=await f(provider,{method:'POST',headers:{'x-api-key':key,'content-type':'application/json'},body:JSON.stringify(payload)});
    if(answer.status===402||answer.status===429)return out({error:'A busca gratuita está indisponível ou chegou ao limite. Nenhuma busca alternativa foi feita.'},429);
    if(!answer.ok)return out({error:'O buscador não conseguiu responder agora.'},502);
@@ -55,7 +58,9 @@ export function searchHandler({base,anon,service,key,enabled=false,now=()=>new D
     if(sources.length===5)break;
    }
    if(!sources.length)return out({error:'Não encontrei fontes para confirmar a resposta. Tente outra pergunta.'},404);
-   return out({answer:summary(data.output?.content),sourceCount:sources.length,checkedAt:now().toISOString(),provider:'Exa'});
+   const checkedAt=now();
+   const market=isMarket?marketRecord(data.output,checkedAt,sources.map(s=>s.url)):null;
+   return out({answer:isMarket?'':summary(data.output?.content),sourceCount:sources.length,checkedAt:checkedAt.toISOString(),provider:'Exa',...(isMarket?{market}:{})});
   }catch{return out({error:'A consulta não pôde ser concluída. Nenhuma nova tentativa foi feita automaticamente.'},502)}
  };
 }
