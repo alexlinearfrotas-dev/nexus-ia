@@ -8,3 +8,6 @@ A suíte verifica fluxo, dados transmitidos e tratamento de consentimento. Não 
 
 ## Casos adicionais (4.41)
 O teste inclui 31 perguntas de encaminhamento e 5 cenários de recuperação. Extensões: contas com condições declaradas no meio da frase, planos de estudos com “hoje”, cotações e notícias digitadas sem ponto de interrogação. A suíte também verifica limite 429, falha HTTP 502 com nova tentativa manual, cancelamento em andamento e comportamento do cartão temporário após nova resposta ou nova conversa. Chamadas externas continuam simuladas.
+
+## Avisos de cota (4.42)
+A busca separa cota diária da conta, outro limite do piloto e limite ou indisponibilidade do Exa. Depois de uma negativa do controle já existente, pode consultar somente o contador da conta autenticada para explicar o limite diário; em caso de dúvida, mantém o aviso geral. O aplicativo preserva a pergunta. Não alteramos limites, provedor, cobrança nem consentimento.

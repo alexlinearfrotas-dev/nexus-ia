@@ -1,7 +1,7 @@
 const {chromium,devices}=require('playwright'),fs=require('node:fs'),assert=require('node:assert/strict');
 (async()=>{
  const {searchHandler}=await import('../supabase/functions/nexus-search/handler.mjs');
- let calls=[],grant=true,upstream=true,marketOutput=null,fixtureVisual=null,offerFixture=null;
+ let calls=[],grant=true,upstream=true,marketOutput=null,fixtureVisual=null,offerFixture=null,todayCount=5,dailyStatus=200,upstreamStatus=200;
  const official='https://www.b3.com.br/cotacao', other='https://example.org/semana';
  const placePage='https://bistrodeteste.example.com/unidade', placeVisual='https://bistrodeteste.example.com/fachada.png';
  const ground=(fields,cite=official)=>fields.map(field=>({field,confidence:'high',citations:[{url:cite}]}));
@@ -16,6 +16,13 @@ const {chromium,devices}=require('playwright'),fs=require('node:fs'),assert=requ
   calls.push([url,o]);
   if(url===base+'/auth/v1/user')return json({id,email_confirmed_at:now().toISOString()});
   if(url===base+'/rest/v1/rpc/nexus_reserve_search')return json(grant);
+  if(url.startsWith(base+'/rest/v1/nexus_search_daily?')){
+   const q=new URL(url).searchParams;
+   assert.deepEqual(Object.fromEntries(q),{select:'calls',user_id:'eq.'+id,usage_day:'eq.2026-12-11',limit:'1'});
+   assert.equal(o.headers.authorization,'Bearer fake-service');
+   return json([{calls:todayCount}],dailyStatus);
+  }
+  if(url==='https://api.exa.ai/search'&&upstreamStatus!==200)return json({privateVendorDetail:'Do not expose'},upstreamStatus);
   if(url==='https://api.exa.ai/search'&&offerFixture)return json(offerFixture);
   if(url==='https://api.exa.ai/search'&&marketOutput)return json({output:marketOutput,results:[{title:'B3',url:official},{title:'Resumo da semana',url:other},{title:'Bistrô de teste - unidade',url:placePage,image:fixtureVisual??placeVisual}]});
   if(url==='https://api.exa.ai/search')return upstream?json({output:{content:payload.answer+' https://www.gov.br/exemplo'},results:[{title:'Ato oficial',url:'https://www.gov.br/exemplo',content:'Trecho de teste'},{title:'Inseguro',url:'javascript:alert(1)'},{title:'IP',url:'https://127.0.0.1/foo'}]}):json({},502);
@@ -29,12 +36,28 @@ const {chromium,devices}=require('playwright'),fs=require('node:fs'),assert=requ
  assert.equal((await enabled(rq('Quais as notícias de hoje?',{...head,authorization:''}))).status,401);assert.equal(calls.length,0);
  assert.equal((await enabled(rq('Quais as notícias de hoje?',{...head,origin:'https://bad.example'}))).status,403);assert.equal(calls.length,0);
  assert.equal((await enabled(rq('Pesquise alguém: pessoa@example.com'))).status,400);assert.equal(calls.length,1);
- grant=false;assert.equal((await enabled(rq('Quais as notícias de hoje?'))).status,429);assert.equal(calls.length,3);
- grant=true;upstream=false;assert.equal((await enabled(rq('Quais as notícias de hoje?'))).status,502);assert.equal(calls.length,6);
+ grant=false;const capped=await enabled(rq('Quais as notícias de hoje?'));assert.equal(capped.status,429);
+ assert.equal((await capped.json()).code,'NEXUS_SEARCH_DAILY_LIMIT');assert.equal(calls.length,4);
+ grant=true;upstream=false;assert.equal((await enabled(rq('Quais as notícias de hoje?'))).status,502);assert.equal(calls.length,7);
  upstream=true;const final=await enabled(rq('Quais as notícias de hoje?'));assert.equal(final.status,200);assert.deepEqual(await final.json(),{...payload,provider:'Exa'});
- assert.equal(calls.length,9);const providerBody=JSON.parse(calls.at(-1)[1].body);
+ assert.equal(calls.length,10);const providerBody=JSON.parse(calls.at(-1)[1].body);
  assert.equal(providerBody.type,'auto');assert.equal(providerBody.numResults,5);assert.equal(providerBody.userLocation,'BR');assert.equal(providerBody.outputSchema.type,'text');assert.deepEqual(providerBody.contents,{highlights:true});
  assert.equal(calls.at(-1)[1].headers['x-api-key'],'fake-key');assert.equal(calls.at(-2)[1].headers.authorization,'Bearer fake-service');
+ grant=false;todayCount=1;
+ const pilot=await enabled(rq('Quais as notícias de hoje?'));
+ assert.equal((await pilot.json()).code,'NEXUS_SEARCH_PILOT_LIMIT');
+ todayCount=5;dailyStatus=503;
+ const unavailable=await enabled(rq('Quais as notícias de hoje?'));
+ assert.equal((await unavailable.json()).code,'NEXUS_SEARCH_PILOT_LIMIT');
+ grant=true;dailyStatus=200;
+ for(const status of [402,429]){
+  upstreamStatus=status;const n=calls.length;
+  const refusal=await enabled(rq('Quais as notícias de hoje?'));assert.equal(refusal.status,429);
+  const body=await refusal.json();assert.equal(body.code,'NEXUS_SEARCH_PROVIDER_LIMIT');assert.equal(body.privateVendorDetail,undefined);
+  assert.equal(calls.slice(n).filter(c=>c[0]==='https://api.exa.ai/search').length,1);
+  assert.equal(calls.slice(n).filter(c=>c[0].includes('/nexus_search_daily')).length,0);
+ }
+ upstreamStatus=200;
  const saturday=()=>new Date('2026-12-12T15:00:00Z');
  const marketHandler=searchHandler({...opts,now:saturday,enabled:true});
  marketOutput=fixture(closing);

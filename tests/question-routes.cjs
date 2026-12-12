@@ -37,7 +37,7 @@ const cases=[
  try{
  const p=await browser.newPage({...devices['Pixel 7'],viewport:{width:360,height:720},serviceWorkers:'block'});
  p.setDefaultTimeout(6500);
- const posted=[], chatted=[], wiki=[], errors=[];const account='qa-'+Date.now();let cancelConsent=false,searchFailure=0,holdSearch=null;
+ const posted=[], chatted=[], wiki=[], errors=[];const account='qa-'+Date.now();let cancelConsent=false,searchFailure=0,holdSearch=null,searchCode='';
  p.on('pageerror',e=>errors.push(e.message));
  p.on('dialog',d=>cancelConsent?d.dismiss():d.accept());
  const html=fs.readFileSync(process.env.TEST_PAGE||'conta.html','utf8');
@@ -59,7 +59,7 @@ const cases=[
    if(method==='GET')return j({enabled:true});
    posted.push(r.request().postDataJSON());
    if(holdSearch)await holdSearch;
-   if(searchFailure)return j({error:'Busca indisponível para teste ('+searchFailure+').'},searchFailure);
+   if(searchFailure)return j({error:'Busca indisponível para teste ('+searchFailure+').',code:searchCode},searchFailure);
    return j({answer:'Pesquisa simulada.',sourceCount:1,checkedAt:'2026-12-12T02:10:00Z',provider:'Exa'});
   }
   if(u.pathname.endsWith('/nexus-chat')){
@@ -114,6 +114,19 @@ const cases=[
    assert.equal(await p.locator('#message').inputValue(),q);
    assert.equal(posted.length,a+1);assert.equal(chatted.length,b);
    assert.match(await p.locator('#chatStatus').textContent(),/(?:HTTP 429|busca gratuita atingiu o limite).*O texto foi mantido/i);
+  }],
+  ['Avisos separam a cota diária, limite do piloto e Exa',async()=>{
+   const q='Qual o preço do dólar hoje?',a=posted.length,b=chatted.length;
+   const scenarios=[['NEXUS_SEARCH_DAILY_LIMIT',/5 buscas de hoje.*meia-noite/],['NEXUS_SEARCH_PILOT_LIMIT',/limite do piloto da NEXUS/],['NEXUS_SEARCH_PROVIDER_LIMIT',/busca gratuita do Exa/]];
+   try{
+    searchFailure=429;
+    for(const [code,message] of scenarios){
+     searchCode=code;await send(q);
+     assert.equal(await p.locator('#message').inputValue(),q);
+     assert.match(await p.locator('#chatStatus').textContent(),message);
+    }
+    assert.equal(posted.length,a+scenarios.length);assert.equal(chatted.length,b);
+   } finally{searchFailure=0;searchCode='';}
   }],
   ['Erro 502 permite reenviar a busca manual',async()=>{
    const q='História do telégrafo elétrico',a=posted.length,b=chatted.length;

@@ -85,14 +85,27 @@ export function searchHandler({base,anon,service,key,enabled=false,now=()=>new D
    if(!body||Array.isArray(body)||Object.keys(body).length!==1||query.length<5||query.length>280||protectedQuery.test(query))return out({error:'Use só uma pergunta curta e pública, sem dados pessoais ou do projeto.'},400);
    const quota=await f(base+'/rest/v1/rpc/nexus_reserve_search',{method:'POST',headers:{authorization:'Bearer '+service,apikey:service,'content-type':'application/json'},body:JSON.stringify({p_user:user.id})});
    if(!quota.ok)return out({error:'Não foi possível conferir o limite de pesquisa.'},503);
-   if(await quota.json()!==true)return out({error:'O limite do piloto de pesquisa foi atingido. Tente mais tarde.'},429);
+   if(await quota.json()!==true){
+    // Read only this account's counter, after the original atomic gate refused the request.
+    // If the counter cannot be checked, explain the pilot limit without promising a reset time.
+    const day=spClock(now()).day;
+    const filter=new URLSearchParams({select:'calls',user_id:'eq.'+user.id,usage_day:'eq.'+day,limit:'1'});
+    try{
+     const lookup=await f(base+'/rest/v1/nexus_search_daily?'+filter,{headers:{authorization:'Bearer '+service,apikey:service},signal:AbortSignal.timeout(1500)});
+     if(lookup.ok){
+      const rows=await lookup.json();
+      if(Array.isArray(rows)&&Number.isInteger(rows[0]?.calls)&&rows[0].calls>=5)return out({code:'NEXUS_SEARCH_DAILY_LIMIT',error:'Você usou as 5 buscas de hoje. A cota diária renova à meia-noite (horário de Brasília).'},429);
+     }
+    }catch{}
+    return out({code:'NEXUS_SEARCH_PILOT_LIMIT',error:'A busca atingiu o limite do piloto da NEXUS. Tente mais tarde.'},429);
+   }
    const isDining=/^onde (?:comer|encontrar (?:barbearias e salões de cabelo|farmácias|supermercados|oficinas mecânicas|pet shops)) em\s+\p{L}/iu.test(query),isMarket=!isDining&&isMarketQuery(query), shopping=!isDining&&!isMarket?offerCategory(query):'', started=now();
    const payload={query,type:'auto',numResults:5,userLocation:'BR',contents:{highlights:true},outputSchema:{type:'text',description:'Responda em português do Brasil, em até 900 caracteres. Comece pela resposta concreta, sem repetir a pergunta nem escrever ‘com base na pesquisa’. Use frases naturais e até três itens curtos se ajudarem a comparar. Use só os dados das páginas. Em informação atual, diga a data do dado. Em compras, dê modelo exato, loja e preço por opção; compare a mesma variante e diga qual foi a mais barata entre as encontradas. Não invente preço, frete ou estoque. Se faltar informação relevante, diga exatamente o que não confirmou, sem sugerir que a pessoa procure sozinha.'}};
    if(isMarket)payload.outputSchema=quoteSchema(spClock(started).day);
    else if(isDining)payload.outputSchema=diningSchema;
    else if(shopping)payload.outputSchema=offerSchema(shopping);
    const answer=await f(provider,{method:'POST',headers:{'x-api-key':key,'content-type':'application/json'},body:JSON.stringify(payload)});
-   if(answer.status===402||answer.status===429)return out({error:'A busca gratuita está indisponível ou chegou ao limite. Nenhuma busca alternativa foi feita.'},429);
+   if(answer.status===402||answer.status===429)return out({code:'NEXUS_SEARCH_PROVIDER_LIMIT',error:'A busca gratuita do Exa atingiu o limite ou está indisponível agora.'},429);
    if(!answer.ok)return out({error:'O buscador não conseguiu responder agora.'},502);
    const data=await answer.json(),seen=new Set(),sources=[];
    for(const val of Array.isArray(data.results)?data.results.slice(0,10):[]){
