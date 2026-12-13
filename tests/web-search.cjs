@@ -86,6 +86,16 @@ const {chromium,devices}=require('playwright'),fs=require('node:fs'),assert=requ
  assert.equal((await (await marketHandler(rq(marketText))).json()).market,null);
  marketOutput=fixture({...closing,quoteDate:'2026-12-14'});
  assert.equal((await (await marketHandler(rq(marketText))).json()).market,null);
+ for(const [day,last] of [['2026-12-24','2026-12-23'],['2026-12-25','2026-12-23'],['2026-12-26','2026-12-23'],['2027-01-01','2026-12-30'],['2027-02-09','2027-02-05']]){
+  const holiday=searchHandler({...opts,now:()=>new Date(day+'T16:00:00Z'),enabled:true});
+  marketOutput=fixture({...closing,quoteDate:last});
+  assert.equal((await (await holiday(rq(marketText))).json()).market.quoteDate,last);
+  assert.match(JSON.parse(calls.at(-1)[1].body).outputSchema.description,new RegExp('Sem pregão.*'+last));
+  marketOutput=fixture({...closing,quoteDate:day,state:'intraday',marketTime:'12:30'});
+  assert.equal((await (await holiday(rq(marketText))).json()).market,null);
+  marketOutput=fixture({...closing,quoteDate:day,state:'close'});
+  assert.equal((await (await holiday(rq(marketText))).json()).market,null);
+ }
  const friday=searchHandler({...opts,now:()=>new Date('2026-12-11T16:00:00Z'),enabled:true});
  marketOutput=fixture({quoteDate:'2026-12-11',points:143250.4,state:'intraday',marketTime:'12:32',previousClose:142621});
  const intraday=(await (await friday(rq(marketText))).json()).market;
@@ -220,6 +230,13 @@ const {chromium,devices}=require('playwright'),fs=require('node:fs'),assert=requ
   assert.match(posts.at(-1).query,/Ibovespa da B3.*11 de dezembro de 2026/);
   await p.getByText(context,{exact:true}).waitFor();
   assert.equal(await p.locator('.web-market-card').count(),0);
+  for(const phrase of ['E por que isso aconteceu?','O que puxou a queda?']){
+   await p.locator('#message').fill('Como está a bolsa de valores hj');await p.locator('#askAI').click();
+   await p.getByRole('region',{name:'Dados do Ibovespa'}).waitFor();
+   await p.locator('#message').fill(phrase);await p.locator('#webPlanned').waitFor();
+   await p.locator('#askAI').click();await p.getByText('Consulta: '+phrase,{exact:true}).waitFor();
+   assert.match(posts.at(-1).query,/Ibovespa da B3.*11 de dezembro de 2026/);
+  }
   await p.locator('#newTop').click();await p.locator('#message').fill('E por que caiu?');
   assert.equal(await p.locator('#webPlanned').isVisible(),false);
   await p.locator('#message').fill('Busca um lugar onde comer na minha região');
@@ -234,6 +251,23 @@ const {chromium,devices}=require('playwright'),fs=require('node:fs'),assert=requ
   assert.equal(ordinary.length,beforeOrdinary);
   assert.equal(meshReads,0);
   await p.locator('#newTop').click();
+  for(const [phrase,city] of [['Embu das Artes','Embu das Artes, SP'],['São Paulo, SP','São Paulo, SP'],['Tô em Embu das Artes','Embu das Artes, SP'],['Itu','Itu, SP']]){
+   await p.locator('#message').fill('Onde posso comer na região?');await p.locator('#askAI').click();
+   await p.getByText(/Qual cidade ou bairro você quer que eu pesquise/).waitFor();
+   for(const notCity of ['Tanto faz','Rua das Flores, 40','Embu das Artes, RJ']){
+    await p.locator('#message').fill(notCity);assert.equal(await p.locator('#webPlanned').isVisible(),false);
+   }
+   await p.locator('#message').fill('Bom Jesus');
+   const priorPosts=posts.length;
+   await p.locator('#askAI').click();
+   await p.locator('#chatStatus').getByText(/Qual é o estado/).waitFor();assert.equal(posts.length,priorPosts);
+   await p.locator('#message').fill(phrase);await p.locator('#webPlanned').waitFor();
+   await p.locator('#askAI').click();await p.getByText('Consulta: '+phrase,{exact:true}).waitFor();
+   assert.ok(posts.at(-1).query.includes('Onde comer em '+city+'?'));
+   await p.locator('#newTop').click();
+   await p.locator('#message').fill(phrase);assert.equal(await p.locator('#webPlanned').isVisible(),false);
+   await p.locator('#message').fill('');
+  }
   const intro=p.getByRole('region',{name:'Localização opcional'});
   await intro.waitFor();await p.context().grantPermissions(['geolocation'],{origin:'https://nexus.test'});
   await p.context().setGeolocation({latitude:-23.5505,longitude:-46.6333,accuracy:30});

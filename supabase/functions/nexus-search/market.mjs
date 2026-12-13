@@ -10,10 +10,31 @@ const fields={
  dayChangePercent:'Somente variação percentual do dia da mesma cotação com sinal, em número decimal JSON. Nunca use variação semanal, mensal, anual ou de outro horário.',
 };
 export function quoteSchema(day){
- const description='Cotação do Ibovespa da B3. Data atual em São Paulo: '+day+'. Use o pregão mais recente com dados checáveis. Em fim de semana ou sem pregão, informe apenas o último fechamento com data explícita. Não deduza valores nem a sessão; deixe ausentes os campos sem fonte. Cite a mesma página que sustenta a data, o valor e a sessão dessa cotação.';
+ const today=Date.parse(day), prior=priorTradingDay(today);
+ const expected=tradesOn(today)?'Se ainda não houver dado confirmado de hoje, aceite apenas o fechamento de '+prior+'.':'Sem pregão nesta data; procure somente o fechamento de '+prior+'.';
+ const description='Cotação do Ibovespa da B3. Data atual em São Paulo: '+day+'. '+expected+' Use o pregão mais recente com dados checáveis. Em fim de semana ou sem pregão, informe apenas o último fechamento com data explícita. Não deduza valores nem a sessão; deixe ausentes os campos sem fonte. Cite a mesma página que sustenta a data, o valor e a sessão dessa cotação.';
  return {type:'object',description,properties:Object.fromEntries(Object.entries(fields).map(([field,description])=>[field,{type:['points','dayChangePercent'].includes(field)?'number':'string',description}]))};
 }
 const dayMs=86400000;
+// B3 listed equities, official holiday calendar (OC 054/2025-VNC and 057/2026-VNC).
+// https://www.b3.com.br/pt_br/solucoes/plataformas/puma-trading-system/para-participantes-e-traders/calendario-de-negociacao/feriados/
+// Update with B3 holidays for later years; weekends are always excluded.
+const closures=new Set([
+ '2026-01-01','2026-02-16','2026-02-17','2026-04-03','2026-04-21','2026-05-01',
+ '2026-06-04','2026-09-07','2026-10-12','2026-11-02','2026-11-20','2026-12-24','2026-12-25','2026-12-31',
+ '2027-01-01','2027-02-08','2027-02-09','2027-03-26','2027-04-21','2027-05-27',
+ '2027-09-07','2027-10-12','2027-11-02','2027-11-15','2027-12-24','2027-12-31',
+]);
+const isoDay=ms=>new Date(ms).toISOString().slice(0,10);
+function tradesOn(ms){
+ return Number.isFinite(ms)&&![0,6].includes(new Date(ms).getUTCDay())&&!closures.has(isoDay(ms));
+}
+function priorTradingDay(today){
+ if(!Number.isFinite(today))return '';
+ let prior=today-dayMs;
+ while(!tradesOn(prior))prior-=dayMs;
+ return isoDay(prior);
+}
 export function spClock(clock){
  const parts=Object.fromEntries(new Intl.DateTimeFormat('en-GB',{timeZone:'America/Sao_Paulo',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).formatToParts(clock).map(({type,value})=>[type,value]));
  return {day:parts.year+'-'+parts.month+'-'+parts.day,time:parts.hour+':'+parts.minute};
@@ -24,10 +45,8 @@ export function marketRecord(output, clock, sourceUrls){
  const {quoteDate,points,state,marketTime,dayChangePercent}=rec;
  if(typeof quoteDate!=='string'||!/^20\d{2}-\d{2}-\d{2}$/.test(quoteDate)||!Number.isFinite(points)||points<10000||points>2000000||!['close','intraday'].includes(state))return null;
  const {day,time}=spClock(clock), quote=Date.parse(quoteDate), today=Date.parse(day);
- if(!Number.isFinite(quote)||new Date(quote).toISOString().slice(0,10)!==quoteDate||quote>today||[0,6].includes(new Date(quote).getUTCDay()))return null;
- let prior=today-dayMs;
- while([0,6].includes(new Date(prior).getUTCDay()))prior-=dayMs;
- if(quote!==today&&(state!=='close'||quote!==prior))return null;
+ if(!Number.isFinite(quote)||new Date(quote).toISOString().slice(0,10)!==quoteDate||quote>today||!tradesOn(quote))return null;
+ if(quote!==today&&(state!=='close'||quoteDate!==priorTradingDay(today)))return null;
  if(state==='intraday'&&(typeof marketTime!=='string'||!/^([01]\d|2[0-3]):[0-5]\d$/.test(marketTime)||marketTime>time))return null;
  const norm=value=>{try{const u=new URL(value);u.hash='';return u.href;}catch{return ''}};
  const known=new Set(sourceUrls.map(norm));
