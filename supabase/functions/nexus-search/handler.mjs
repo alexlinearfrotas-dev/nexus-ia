@@ -103,7 +103,7 @@ export function searchHandler({base,anon,service,key,enabled=false,reserveKey=''
    }
    const isDining=/^onde (?:comer|encontrar (?:barbearias e salões de cabelo|farmácias|supermercados|oficinas mecânicas|pet shops)) em\s+\p{L}/iu.test(query),isMarket=!isDining&&isMarketQuery(query), shopping=!isDining&&!isMarket?offerCategory(query):'', started=now();
    const payload={query,type:'auto',numResults:5,userLocation:'BR',contents:{highlights:true},outputSchema:{type:'text',description:'Responda em português do Brasil, em até 900 caracteres. Comece pela resposta concreta, sem repetir a pergunta nem escrever ‘com base na pesquisa’. Use frases naturais e até três itens curtos se ajudarem a comparar. Use só os dados das páginas. Em informação atual, diga a data do dado. Em compras, dê modelo exato, loja e preço por opção; compare a mesma variante e diga qual foi a mais barata entre as encontradas. Não invente preço, frete ou estoque. Se faltar informação relevante, diga exatamente o que não confirmou, sem sugerir que a pessoa procure sozinha.'}};
-   if(isMarket)payload.outputSchema=quoteSchema(spClock(started).day);
+   if(isMarket)payload.outputSchema=quoteSchema(started);
    else if(isDining)payload.outputSchema=diningSchema;
    else if(shopping)payload.outputSchema=offerSchema(shopping);
    const canUseReserve=reserveActive&&body.reserve===reserveConsent&&!isMarket&&!isDining&&!shopping&&reserveEligible(query);
@@ -125,7 +125,7 @@ export function searchHandler({base,anon,service,key,enabled=false,reserveKey=''
    }
    if(!sources.length)return out({error:'Não encontrei fontes para confirmar a resposta. Tente outra pergunta.'},404);
    const checkedAt=now();
-   const market=isMarket?marketRecord(data.output,checkedAt,sources.map(s=>s.url)):null;
+   const market=isMarket?marketRecord(data.output,started,sources.map(s=>s.url)):null;
    const offers=shopping?offerCards(data.output,sources,query,shopping):null;
    const shopText=offers?.length?offers.map(o=>o.model+(o.variant?' ('+o.variant+')':'')+' · '+o.store+' · '+new Intl.NumberFormat('pt-BR',{style:'currency',currency:'BRL'}).format(o.price)).join(' | ')+'. Frete e estoque não confirmados.':'Não consegui confirmar um preço anunciado para o modelo exato nesta busca.';
    return out({answer:isMarket||isDining?'':shopping?shopText:summary(data.output?.content),...(shopping?{offers}:{}),...(isDining?{places:diningCards(data.output,sources)}:{}),sourceCount:sources.length,checkedAt:checkedAt.toISOString(),provider:'Exa',...(isMarket?{market}:{})});

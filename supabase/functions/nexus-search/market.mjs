@@ -9,9 +9,13 @@ const fields={
  sessionContext:'Até duas frases curtas em português brasileiro sobre os fatores que fontes de mercado relacionaram ao movimento do Ibovespa nesse pregão. Sem números, datas, links, conselhos de investimento ou fatos de outro pregão. Pode usar uma reportagem diferente da fonte da cotação, desde que fale explicitamente do mesmo pregão; cite essa reportagem também em contextDate. Não invente explicação para preencher.',
  dayChangePercent:'Somente variação percentual do dia da mesma cotação com sinal, em número decimal JSON. Nunca use variação semanal, mensal, anual ou de outro horário.',
 };
-export function quoteSchema(day){
- const today=Date.parse(day), prior=priorTradingDay(today);
- const expected=tradesOn(today)?'Se ainda não houver dado confirmado de hoje, aceite apenas o fechamento de '+prior+'.':'Sem pregão nesta data; procure somente o fechamento de '+prior+'.';
+export function quoteSchema(clock){
+ const {day,time}=spClock(clock), today=Date.parse(day), prior=priorTradingDay(today), session=sessionHours(day);
+ let expected;
+ if(!tradesOn(today))expected='Sem pregão nesta data; procure somente o fechamento de '+prior+'.';
+ else if(!session||time<session.open)expected='Ainda não há negociação regular verificada no horário da consulta; procure somente o fechamento de '+prior+'.';
+ else if(time<session.close)expected='Não há fechamento confirmado de hoje antes de '+session.close+'. Procure cotação de hoje observada entre '+session.open+' e '+(time<session.lastPrint?time:session.lastPrint)+' ou, sem ela, o fechamento de '+prior+'.';
+ else expected='Procure o fechamento confirmado de hoje. Se indisponível, só use uma cotação intradiária observada entre '+session.open+' e '+session.lastPrint+' e identificada como tal, ou o fechamento de '+prior+'.';
  const description='Cotação do Ibovespa da B3. Data atual em São Paulo: '+day+'. '+expected+' Use o pregão mais recente com dados checáveis. Em fim de semana ou sem pregão, informe apenas o último fechamento com data explícita. Não deduza valores nem a sessão; deixe ausentes os campos sem fonte. Cite a mesma página que sustenta a data, o valor e a sessão dessa cotação.';
  return {type:'object',description,properties:Object.fromEntries(Object.entries(fields).map(([field,description])=>[field,{type:['points','dayChangePercent'].includes(field)?'number':'string',description}]))};
 }
@@ -25,6 +29,18 @@ const closures=new Set([
  '2027-01-01','2027-02-08','2027-02-09','2027-03-26','2027-04-21','2027-05-27',
  '2027-09-07','2027-10-12','2027-11-02','2027-11-15','2027-12-24','2027-12-31',
 ]);
+// B3 cash equities: Nov 2025 announcement, OC 005/2026-PRE and OC 055/2026-VNC (replaces 050/2026-VNC).
+// Ash Wednesday cash-equity schedule: OC 003/2026-VNC and OC 057/2026-VNC.
+const regularHours=[
+ {from:'2026-11-03',open:'10:00',lastPrint:'17:55',close:'18:00'},
+ {from:'2026-03-09',open:'10:00',lastPrint:'16:55',close:'17:00'},
+ {from:'2025-11-03',open:'10:00',lastPrint:'17:55',close:'18:00'},
+];
+const specialHours=new Map([
+ ['2026-02-18',{open:'13:00',lastPrint:'17:55',close:'18:00'}],
+ ['2027-02-10',{open:'13:00',lastPrint:'17:55',close:'18:00'}],
+]);
+const sessionHours=day=>specialHours.get(day)||regularHours.find(rule=>day>=rule.from);
 const isoDay=ms=>new Date(ms).toISOString().slice(0,10);
 function tradesOn(ms){
  return Number.isFinite(ms)&&![0,6].includes(new Date(ms).getUTCDay())&&!closures.has(isoDay(ms));
@@ -46,8 +62,14 @@ export function marketRecord(output, clock, sourceUrls){
  if(typeof quoteDate!=='string'||!/^20\d{2}-\d{2}-\d{2}$/.test(quoteDate)||!Number.isFinite(points)||points<10000||points>2000000||!['close','intraday'].includes(state))return null;
  const {day,time}=spClock(clock), quote=Date.parse(quoteDate), today=Date.parse(day);
  if(!Number.isFinite(quote)||new Date(quote).toISOString().slice(0,10)!==quoteDate||quote>today||!tradesOn(quote))return null;
- if(quote!==today&&(state!=='close'||quoteDate!==priorTradingDay(today)))return null;
- if(state==='intraday'&&(typeof marketTime!=='string'||!/^([01]\d|2[0-3]):[0-5]\d$/.test(marketTime)||marketTime>time))return null;
+ if(quote!==today){
+  if(state!=='close'||quoteDate!==priorTradingDay(today))return null;
+ }else{
+  const session=sessionHours(day);
+  if(!session)return null;
+  if(state==='close'&&time<session.close)return null;
+  if(state==='intraday'&&(typeof marketTime!=='string'||!/^([01]\d|2[0-3]):[0-5]\d$/.test(marketTime)||marketTime<session.open||marketTime>session.lastPrint||marketTime>time))return null;
+ }
  const norm=value=>{try{const u=new URL(value);u.hash='';return u.href;}catch{return ''}};
  const known=new Set(sourceUrls.map(norm));
  const supports=field=>new Set(output.grounding.filter(g=>g?.field===field&&g.confidence==='high'&&Array.isArray(g.citations)).flatMap(g=>g.citations.map(c=>norm(c?.url)).filter(url=>known.has(url))));
